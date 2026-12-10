@@ -38,3 +38,6 @@ Source permission ambiguity, geographic eligibility often unknown, stale listing
 ## W01 documentation update — 2026-12-10
 
 Research and design baseline committed under [W01](W01/): [competitor scan](W01/COMPETITORS.md), [source matrix](W01/SOURCE_MATRIX.md), [architecture and ERD](W01/ARCHITECTURE.md), [costs and acceptance gates](W01/COSTS_AND_GATES.md), [design addendum](W01/DESIGN_ADDENDUM.md). The initial integration candidate is Himalayas because its API terms explicitly allow own-app integrations subject to link, attribution, expiry and redistribution rules. This is a proposed source-specific gate, not permission for all job boards. Research remains incomplete as detailed in the W01 documents. No live collection, paid calls, cloud database or deployment activated. Next: W02 fixture-first adapter and policy enforcement while closing W01 research gaps; no live access before source-specific gate.
+
+## W02 implementation increment
+See [W02 implementation and remaining activation gates](W02/IMPLEMENTATION.md). Synthetic discovery engine and policy guard implemented. Real collection remains disabled; scheduler, policy registry, live integration, production storage and remaining W01 gates still open.

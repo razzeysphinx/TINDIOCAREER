@@ -12,3 +12,7 @@ python -m venv .venv
 ```
 
 Open http://127.0.0.1:8000. Use synthetic resumes and permitted manual job links only. Do not expose this preview publicly: no multi-user authentication or encrypted storage. Live sources, AI providers and paid services are disabled.
+
+## W02 discovery preview
+
+Run `.\.venv\Scripts\python.exe -m app.discovery_cli demo` and visit `http://127.0.0.1:8000/discover`. Synthetic listings only. See [W02 implementation and remaining gates](docs/W02/IMPLEMENTATION.md). Live collection remains disabled.
