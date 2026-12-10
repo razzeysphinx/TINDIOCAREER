@@ -28,6 +28,7 @@ def setup():
             admin.execute(Path("db/postgres/001_tenant_foundation.sql").read_text(),prepare=False)
             admin.execute(Path("db/postgres/002_auth_sessions.sql").read_text(),prepare=False)
             admin.execute(Path("db/postgres/003_discovery_fixture.sql").read_text(),prepare=False)
+            admin.execute(Path("db/postgres/004_live_candidate.sql").read_text(),prepare=False)
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
         admin.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES('https://synthetic.invalid','alice',%s),('https://synthetic.invalid','bob',%s)",(a,b))
@@ -645,3 +646,72 @@ def test_fixture_visual_filter_and_save(catalog,auth_clients):
     pg.configure(catalog,False)
     assert "DEMO — Python Automation Engineer" not in a.get("/ui/discover").text
     assert "My own discovery label" in a.get("/ui/saved").text
+
+
+@pytest.fixture
+def live_catalog(setup):
+    with psycopg.connect("postgresql://career_discovery:synthetic_ci_only@127.0.0.1:5432/career_test",autocommit=True) as db:
+        with psycopg.connect(DSN,autocommit=True) as admin:
+            admin.execute("DELETE FROM career.live_candidates")
+            admin.execute("""UPDATE career.live_source SET enabled=false,suspended=false,requests=0,
+                budget_day=(now() AT TIME ZONE 'UTC')::date,next_allowed='1970-01-01',next_search='1970-01-01',reservation=NULL""")
+        yield db
+        from app import postgres_live as live
+        live.configure(db,setup[0],enabled=False)
+
+def test_live_candidate_search_detail_and_owner_scope(live_catalog,conn,setup):
+    from app import postgres_live as live,discovery as d
+    from datetime import datetime,timezone,timedelta
+    a,b=setup; now=datetime.now(timezone.utc)
+    clock=lambda:now
+    assert live.tick(live_catalog,clock=clock,transport=d.demo_transport)=="denied"
+    with pytest.raises(ValueError): live.configure(live_catalog,a)
+    live.configure(live_catalog,a,accepted=True,clock=clock)
+    assert live.tick(live_catalog,clock=clock)=="rehearsal transport required"
+    assert live.tick(live_catalog,clock=clock,transport=d.demo_transport)=="search partial"
+    with tenant_transaction(conn,a) as r: assert live.ranked(r)==[]
+    now+=timedelta(seconds=6)
+    assert live.tick(live_catalog,clock=clock,transport=d.demo_transport)=="detail checked"
+    with tenant_transaction(conn,a) as r:
+        rows=live.ranked(r,geo="compatible")
+        assert len(rows)==1 and rows[0]["mode"]=="rehearsal" and rows[0]["apply_url"] is None
+    with tenant_transaction(conn,b) as r: assert live.ranked(r)==[]
+    with pytest.raises(errors.InsufficientPrivilege): conn.execute("SELECT * FROM career.live_confirmed")
+    # Exact URLs are preserved internally, never clickable for synthetic mode.
+    raw=live_catalog.execute("SELECT payload FROM career.live_confirmed").fetchone()[0]
+    assert raw["apply_url"].endswith("?utm_source=api")
+    live_catalog.execute("UPDATE career.live_confirmed SET checked=now()-interval '16 minutes'")
+    with tenant_transaction(conn,a) as r: assert live.ranked(r)==[]
+    live.configure(live_catalog,a,enabled=False)
+    assert live_catalog.execute("SELECT count(*) FROM career.live_candidates").fetchone()[0]==0
+
+def test_live_candidate_closure_and_fencing(live_catalog,conn,setup):
+    from app import postgres_live as live,discovery as d
+    from datetime import datetime,timezone,timedelta
+    now=datetime.now(timezone.utc); clock=lambda:now
+    live.configure(live_catalog,setup[0],accepted=True,clock=clock)
+    assert live.tick(live_catalog,clock=clock,transport=d.demo_transport)=="search partial"
+    now+=timedelta(seconds=6)
+    assert live.tick(live_catalog,clock=clock,transport=lambda *a,**k:(410,None,None))=="closed"
+    assert live_catalog.execute("SELECT count(*) FROM career.live_candidates").fetchone()[0]==0
+    now+=timedelta(hours=1)
+    def revoke(path,params,**kw):
+        live.configure(live_catalog,setup[0],enabled=False,clock=clock)
+        return d.demo_transport(path,params,**kw)
+    assert live.tick(live_catalog,clock=clock,transport=revoke)=="superseded"
+    assert live_catalog.execute("SELECT count(*) FROM career.live_candidates").fetchone()[0]==0
+    assert live_catalog.execute("SELECT requests FROM career.live_source").fetchone()[0]==3
+
+def test_live_candidate_policy_suspension_retry(live_catalog,setup):
+    from app import postgres_live as live
+    from datetime import datetime,timezone,timedelta
+    from email.utils import format_datetime
+    now=datetime.now(timezone.utc); clock=lambda:now
+    live.configure(live_catalog,setup[0],accepted=True,clock=clock)
+    assert live.tick(live_catalog,clock=clock,transport=lambda *a,**k:(429,format_datetime(now+timedelta(hours=2)),None))=="deferred"
+    now+=timedelta(minutes=90)
+    assert live.tick(live_catalog,clock=clock,transport=lambda *a,**k:pytest.fail("unexpected request"))=="not due"
+    now+=timedelta(minutes=31)
+    assert live.tick(live_catalog,clock=clock,transport=lambda *a,**k:(403,None,None))=="suspended"
+    live.configure(live_catalog,setup[0],accepted=True,clock=clock)
+    assert live.tick(live_catalog,clock=clock,transport=lambda *a,**k:pytest.fail("unexpected request"))=="denied"

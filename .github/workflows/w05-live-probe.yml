@@ -1,0 +1,20 @@
+name: W05 bounded live API probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [scripts/w05_live_probe.py]
+permissions:
+  contents: read
+jobs:
+  probe:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[live-probe-once]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - run: python -m scripts.w05_live_probe

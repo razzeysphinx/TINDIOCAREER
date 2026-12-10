@@ -15,7 +15,7 @@ from .auth_preview import Denied
 from .postgres_preview import tenant_transaction
 from .shell import render_page,NAV
 from .workspace import WORKSPACE_STATUSES,DEFAULT_SETTINGS
-from . import intelligence as ai,assistant,postgres_discovery as pgd
+from . import intelligence as ai,assistant,postgres_discovery as pgd,postgres_live as pgl
 from .postgres_workspace import validate_profile,clean_text
 
 E=lambda v:html.escape(str(v if v is not None else ""),quote=True)
@@ -87,7 +87,14 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
             fixture_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} — {E(m["tier"])}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Synthetic Himalayas-shaped fixture; no external Apply link.</p>'+form(token,"save_fixture",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save fixture")))
         fixture_section=panel("Synthetic catalog",filters+("".join(fixture_cards) or "<p>No fresh matching fixtures.</p>"))
-        return '<h1>Discover jobs</h1><div class="notice">Live provider collection is disabled. Catalog fixtures and manual imports are separate.</div>'+fixture_section+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
+        live_cards=[]
+        for j in pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort):
+            m=j["match"]
+            relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
+            source=(f'<p>Source: <a href="{E(j["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a></p><a href="{E(j["apply_url"])}" target="_blank" rel="noopener noreferrer">Apply manually (original link)</a>' if j["mode"]=="local-personal" else '<p>Synthetic detail-confirmation rehearsal. No external Apply link.</p>')
+            live_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} · {E(m["tier"])}</p><p>Checked: {E(j["checked"])} UTC</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p>'+source))
+        fixture_section+=panel("Detail-verified source catalog","".join(live_cards) or "<p>No fresh detail-verified listings. Live source is disabled by default.</p>")
+        return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
     if page=="saved":
         rows=r.items()
         options="".join(check(x["title"],"compare_"+str(x["id"])) for x in rows)

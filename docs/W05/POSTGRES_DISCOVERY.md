@@ -13,3 +13,5 @@ Official https://himalayas.app/api and https://himalayas.app/terms reviewed. API
 Check latest GitHub Actions; do not mark tests passed until logs confirm. Existing local 79 tests, previous 19 PostgreSQL tests, browser fix and 4 new discovery tests. Browser route bridge remains synthetic, not real TLS.
 
 Regression note: run 48568614808 failed due to PostgreSQL infinity timestamps unsupported by the Python adapter and a browser redirect rendering issue. Finite UTC epoch sentinel replaces infinity; browser test checks POST 303, exact Location, persisted job via authenticated API and explicit intercepted GET. This does not assert browser redirect following. The 12-hour fixture cadence deliberately leaves a stale gap under the one-hour visibility TTL; production scheduling must be designed around actual freshness, budget, and detail recheck requirements. Do not enable live using this fixture code.
+
+See [POSTGRES_LIVE_CANDIDATE.md](POSTGRES_LIVE_CANDIDATE.md) for separate detail-verified source candidate, opt-in local-only policy and one-time no-storage live schema probe. No production source activation.

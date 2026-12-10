@@ -44,3 +44,5 @@ W05 [PostgreSQL visual workspace](docs/W05/POSTGRES_VISUAL.md) in isolated synth
 W05 [PostgreSQL discovery fixture](docs/W05/POSTGRES_DISCOVERY.md): fixture-only source catalog, policy checks, matching and save flow; no live collection or cloud deployment.
 
 W05 PostgreSQL test workspace now supports résumé upload and explicit review/confirmation; no raw-file retention or real CV use until production security gates pass.
+
+W05 [detail-verified Himalayas adapter](docs/W05/POSTGRES_LIVE_CANDIDATE.md): gated local PostgreSQL source candidate and bounded API verification; live disabled by default.
