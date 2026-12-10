@@ -453,58 +453,113 @@ def test_visual_workspace_forms_and_account_boundaries(auth_clients):
 
 
 def test_postgres_visual_chromium(auth_clients,tmp_path):
-    """Real Chromium rendering/forms via an isolated ASGI bridge, not a TLS server."""
+    """Real loopback HTTPS server with ephemeral self-signed test certificate."""
+    from datetime import datetime,timezone,timedelta
     from pathlib import Path
+    from ipaddress import ip_address
+    import socket,threading,time
+    import uvicorn
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes,serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
     from fastapi.testclient import TestClient
-    from playwright.sync_api import sync_playwright
-    from app.auth_test_web import ORIGIN,SESSION
+    from playwright.sync_api import sync_playwright,expect
+    from app.auth_test_web import make_test_app,SESSION
+    _,_,key=auth_clients
+    tls_key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,"127.0.0.1")])
+    now=datetime.now(timezone.utc)
+    cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(tls_key.public_key())
+      .serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1))
+      .not_valid_after(now+timedelta(hours=1)).add_extension(x509.SubjectAlternativeName([x509.IPAddress(ip_address("127.0.0.1"))]),critical=False)
+      .sign(tls_key,hashes.SHA256()))
+    cert_path=tmp_path/"cert.pem"; key_path=tmp_path/"key.pem"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(tls_key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,serialization.NoEncryption()))
+    key_path.chmod(0o600)
+    sock=socket.socket(); sock.bind(("127.0.0.1",0)); sock.listen(128)
+    origin=f"https://127.0.0.1:{sock.getsockname()[1]}"
+    app=make_test_app(key.public_key(),origin=origin)
+    server=uvicorn.Server(uvicorn.Config(app,host="127.0.0.1",ssl_certfile=str(cert_path),ssl_keyfile=str(key_path),access_log=False,proxy_headers=False,log_level="warning"))
+    thread=threading.Thread(target=server.run,kwargs={"sockets":[sock]},daemon=True)
+    thread.start()
+    try:
+        for _ in range(100):
+            if server.started: break
+            time.sleep(.05)
+        else: raise RuntimeError("Synthetic TLS server did not start")
+        with TestClient(app,base_url=origin,headers={"Origin":origin}) as client,sync_playwright() as pw:
+            login(client,key)
+            browser=pw.chromium.launch()
+            context=browser.new_context(viewport={"width":1440,"height":900},ignore_https_errors=True)
+            context.add_cookies([{"name":name,"value":client.cookies.get(name),"url":origin,"secure":True,"httpOnly":True,"sameSite":"Strict"} for name in (SESSION,"__Host-tc-form")])
+            # Do not intercept same-origin redirects. Block every external request.
+            context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
+            page=context.new_page()
+            page.goto(origin+"/ui/discover")
+            job=page.locator("form").filter(has=page.get_by_role("button",name="Save job",exact=True))
+            job.locator('[name=title]').fill("Chromium PG synthetic")
+            job.locator('[name=company]').fill("Example")
+            job.locator('[name=url]').fill("https://example.test/chromium-pg")
+            job.locator('[name=skills]').fill("sql")
+            with page.expect_response(lambda response:response.url==origin+"/ui/action" and response.request.method=="POST") as submitted:
+                job.get_by_role("button").click()
+            assert submitted.value.status==303
+            assert submitted.value.headers["location"]=="/ui/discover"
+            expect(page.get_by_role("heading",name="Chromium PG synthetic",exact=True)).to_be_visible(timeout=10000)
+            assert any(x["title"]=="Chromium PG synthetic" for x in client.get("/workspace/jobs").json())
+            page.goto(origin+"/ui/profile")
+            page.locator('input[type=file]').set_input_files({"name":"synthetic.txt","mimeType":"text/plain","buffer":b"Data Analyst\nPython and SQL\n3 years of experience"})
+            page.get_by_role("button",name="Review résumé").click()
+            expect(page.get_by_role("heading",name="Review résumé suggestions")).to_be_visible()
+            expect(page.locator('input[name=skills]')).to_have_value("python, sql")
+            page.get_by_role("button",name="Confirm profile").click()
+            expect(page.get_by_role("heading",name="Professional profile")).to_be_visible()
+            assert client.get("/workspace/profile").json()["profile"]["skills"]==["python","sql"]
+            out=Path("postgres-browser-artifacts"); out.mkdir(exist_ok=True)
+            for width in (390,768,1024,1440):
+                page.set_viewport_size({"width":width,"height":900})
+                for name in ("dashboard","discover","saved","applications","profile","assistant","notifications","settings"):
+                    response=page.goto(origin+"/ui/"+name)
+                    assert response and response.status==200,(width,name)
+                    assert page.locator("main").count()==1
+                    dims=page.evaluate("({scroll:document.documentElement.scrollWidth,width:innerWidth})")
+                    assert dims["scroll"]<=dims["width"]+1,(width,name,dims)
+                    if name in ("dashboard","discover","profile","settings"):
+                        page.screenshot(path=str(out/f"{width}-{name}.png"),full_page=True)
+            browser.close()
+    finally:
+        server.should_exit=True
+        thread.join(timeout=10)
+        sock.close()
+        assert not thread.is_alive()
+    print("PostgreSQL Chromium: 32 real loopback HTTPS route checks, import redirect and résumé upload/review/confirm.")
+
+def test_postgres_resume_upload_review_and_isolation(auth_clients):
+    from io import BytesIO
+    from docx import Document
     a,b,key=auth_clients
-    login(a,key)
-    with TestClient(a.app,base_url=ORIGIN) as bridge, sync_playwright() as pw:
-        browser=pw.chromium.launch()
-        context=browser.new_context(viewport={"width":1440,"height":900})
-        context.add_cookies([{"name":name,"value":a.cookies.get(name),"url":ORIGIN,"secure":True,"httpOnly":True,"sameSite":"Strict"}
-                             for name in (SESSION,"__Host-tc-form")])
-        page=context.new_page()
-        def forward(route):
-            request=route.request
-            if not request.url.startswith(ORIGIN+"/"):
-                route.abort()
-                return
-            headers={k:v for k,v in request.all_headers().items() if k not in ("content-length","host")}
-            response=bridge.request(request.method,request.url,headers=headers,content=request.post_data_buffer,follow_redirects=False)
-            route.fulfill(status=response.status_code,headers={k:v for k,v in response.headers.items() if k not in ("content-length","content-encoding","transfer-encoding")},body=response.content)
-        page.route("**/*",forward)
-        page.goto(ORIGIN+"/ui/discover")
-        job=page.locator('form').filter(has=page.get_by_role("button",name="Save job",exact=True))
-        job.locator('[name=title]').fill("Chromium PG synthetic")
-        job.locator('[name=company]').fill("Example")
-        job.locator('[name=url]').fill("https://example.test/chromium-pg")
-        job.locator('[name=skills]').fill("sql")
-        from playwright.sync_api import expect
-        with page.expect_response(lambda response: response.url==ORIGIN+"/ui/action" and response.request.method=="POST") as submitted:
-            job.get_by_role("button").click()
-        assert submitted.value.status==303
-        assert submitted.value.headers["location"]=="/ui/discover"
-        assert any(x["title"]=="Chromium PG synthetic" and x["url"]=="https://example.test/chromium-pg" for x in a.get("/workspace/jobs").json())
-        # Playwright routing intercepts the original URL but not necessarily its redirect.
-        # Check persistence via the API and perform a separate intercepted browser GET.
-        response=page.goto(ORIGIN+"/ui/discover")
-        assert response and response.status==200
-        expect(page.get_by_role("heading",name="Chromium PG synthetic",exact=True)).to_be_visible(timeout=10000)
-        out=Path("postgres-browser-artifacts"); out.mkdir(exist_ok=True)
-        for width in (390,768,1024,1440):
-            page.set_viewport_size({"width":width,"height":900})
-            for name in ("dashboard","discover","saved","applications","profile","assistant","notifications","settings"):
-                response=page.goto(ORIGIN+"/ui/"+name)
-                assert response and response.status==200,(width,name)
-                assert page.locator("main").count()==1
-                dims=page.evaluate("({scroll:document.documentElement.scrollWidth,width:innerWidth})")
-                assert dims["scroll"]<=dims["width"]+1,(width,name,dims)
-                if name in ("dashboard","discover","profile","settings"):
-                    page.screenshot(path=str(out/f"{width}-{name}.png"),full_page=True)
-        browser.close()
-    print("PostgreSQL visual Chromium: 8 pages at 4 widths, manual import form via ASGI bridge.")
+    ca=login(a,key).json()["csrf"]; cb=login(b,key,"bob").json()["csrf"]
+    old=a.get("/workspace/profile").json()
+    other=b.get("/workspace/profile").json()
+    path="/ui/profile/upload"
+    text=b"Data Analyst\nPython and SQL\n3 years of experience\nsynthetic@example.test"
+    def upload(client,csrf,name,data):
+        return client.post(path,data={"csrf":csrf},files={"file":(name,data,"application/octet-stream")})
+    assert upload(a,cb,"synthetic.txt",text).status_code==403
+    r=upload(a,ca,"synthetic.txt",text)
+    assert r.status_code==200 and "Review résumé suggestions" in r.text and "python, sql" in r.text
+    assert "synthetic@example.test" not in r.text
+    assert a.get("/workspace/profile").json()==old
+    doc=Document(); doc.add_paragraph("Data Analyst"); doc.add_paragraph("Python and SQL")
+    buf=BytesIO(); doc.save(buf)
+    assert upload(a,ca,"synthetic.docx",buf.getvalue()).status_code==200
+    assert upload(a,ca,"invalid.pdf",b"bad").status_code==400
+    assert upload(a,ca,"invalid.exe",b"bad").status_code==400
+    assert upload(a,ca,"large.txt",b"x"*(5*1024*1024+65537)).status_code==413
+    assert a.get("/workspace/profile").json()==old
+    assert b.get("/workspace/profile").json()==other
 
 
 @pytest.fixture

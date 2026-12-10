@@ -28,15 +28,19 @@ class StatusUpdate(BaseModel):
     notes:str=Field(default="",max_length=4000)
     confirm_applied:bool=False
 
-def make_test_app(public_key):
+def make_test_app(public_key,*,origin=ORIGIN):
+    from urllib.parse import urlsplit
+    u=urlsplit(origin)
+    if origin!=ORIGIN and (u.scheme!='https' or u.hostname!='127.0.0.1' or not u.port or u.path or u.query or u.fragment or u.username or u.password):
+        raise ValueError('Synthetic HTTPS loopback only')
     app=FastAPI(docs_url=None,redoc_url=None,openapi_url=None)
-    app.add_middleware(TrustedHostMiddleware,allowed_hosts=["testserver"])
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=[u.hostname])
 
     @app.middleware("http")
     async def guards(request,call_next):
         if request.url.scheme!="https":
             return JSONResponse({"detail":"HTTPS required"},status_code=403)
-        if request.method not in ("GET","HEAD","OPTIONS") and request.headers.get("origin")!=ORIGIN:
+        if request.method not in ("GET","HEAD","OPTIONS") and request.headers.get("origin")!=origin:
             return JSONResponse({"detail":"Origin denied"},status_code=403)
         response=await call_next(request)
         response.headers["Cache-Control"]="no-store"

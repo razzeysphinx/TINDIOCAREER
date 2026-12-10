@@ -42,3 +42,5 @@ W05 [PostgreSQL workspace integration](docs/W05/POSTGRES_WORKSPACE.md): authenti
 W05 [PostgreSQL visual workspace](docs/W05/POSTGRES_VISUAL.md) in isolated synthetic auth harness; no actual production cutover.
 
 W05 [PostgreSQL discovery fixture](docs/W05/POSTGRES_DISCOVERY.md): fixture-only source catalog, policy checks, matching and save flow; no live collection or cloud deployment.
+
+W05 PostgreSQL test workspace now supports résumé upload and explicit review/confirmation; no raw-file retention or real CV use until production security gates pass.

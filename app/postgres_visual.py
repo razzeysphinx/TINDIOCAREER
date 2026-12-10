@@ -1,11 +1,15 @@
 """Server-rendered PostgreSQL workspace, only in synthetic HTTPS test harness."""
 import html
+import asyncio
 from contextlib import closing,contextmanager
 from urllib.parse import parse_qs
 from uuid import UUID
 from fastapi import Request,HTTPException
 from fastapi.responses import RedirectResponse,PlainTextResponse
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
+from .parser import parse_document
+from .core import MAX_BYTES
 import psycopg
 from .auth_preview import Denied
 from .postgres_preview import tenant_transaction
@@ -57,6 +61,15 @@ def match_view(p,title,skills,reviewed=False):
     score="Insufficient evidence" if result["score"] is None else str(result["score"])+"% estimated relevance"
     return f'<p><strong>{E(score)}</strong> · {E(result["tier"])}</p><p>Matched: {E(", ".join(result["matched"]) or "None")}</p><p>Known conflicts: {E("; ".join(result["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(result["unknown"]) or "None recorded")}</p>'
 
+def profile_fields(p):
+    fields=""
+    for k in FIELDS:
+        value=p[k]
+        fields+=field(k.replace("_"," ").title(),k,", ".join(value) if isinstance(value,list) else value)
+    for i,k in enumerate(("skill_weight","concept_weight","title_weight")):
+        fields+=field(k.replace("_"," ").title(),k,p["weights"][i])
+    return fields
+
 def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match"):
     if page=="dashboard":
         d=r.dashboard()
@@ -91,13 +104,10 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         return f'<h1>{E(x["label"])}</h1>'+original+panel("Application details",form(token,"application",fields,"Save application details",ident))+panel("Status history",events)+panel("Remove opportunity",form(token,"delete_application",check("Confirm permanent removal of application and linked documents","confirm"),"Delete opportunity",ident))
     if page=="profile":
         p=profile_of(r)
-        fields=""
-        for k in FIELDS:
-            value=p[k]
-            fields+=field(k.replace("_"," ").title(),k,", ".join(value) if isinstance(value,list) else value)
-        for i,k in enumerate(("skill_weight","concept_weight","title_weight")): fields+=field(k.replace("_"," ").title(),k,p["weights"][i])
+        fields=profile_fields(p)
         versions="".join(panel(x["name"],form(token,"restore",check("Confirm replace current profile","confirm"),"Restore version",x["id"])+form(token,"delete_snapshot",check("Confirm delete version","confirm"),"Delete version",x["id"])) for x in r.snapshots())
-        return '<h1>Professional profile</h1><p>Confirmed structured information only. Raw résumé upload is not connected to this test workspace.</p>'+panel("Confirmed profile",form(token,"profile",fields,"Confirm profile"))+panel("Save résumé version",form(token,"snapshot",field("Version name","name"),"Save version"))+versions+panel("Clear profile",form(token,"clear_profile",check("Confirm deletion of profile and versions","confirm"),"Clear profile"))
+        upload=f'<form method="post" action="/ui/profile/upload" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{E(token)}"><label>Résumé (PDF, DOCX or TXT, up to 5 MiB)<input type="file" name="file" accept=".pdf,.docx,.txt" required></label><button>Review résumé</button></form>'
+        return '<h1>Professional profile</h1><p>Synthetic documents only. Review all suggestions before confirming. Original files are not retained.</p>'+panel("Upload résumé",upload)+panel("Confirmed profile",form(token,"profile",fields,"Confirm profile"))+panel("Save résumé version",form(token,"snapshot",field("Version name","name"),"Save version"))+versions+panel("Clear profile",form(token,"clear_profile",check("Confirm deletion of profile and versions","confirm"),"Clear profile"))
     if page=="assistant":
         if ident:
             d=r.document(ident)
@@ -197,6 +207,49 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
             elif action=="delete_search": r.delete_search(ident()); target="settings"
             else: raise HTTPException(400,"Unknown action")
         return RedirectResponse("/ui/"+target,303)
+
+    @app.post("/ui/profile/upload")
+    async def upload_resume(request:Request):
+        # Check authenticated session before accepting an upload. No DB transaction
+        # remains open while receiving or processing the document.
+        def authenticate(submitted=None):
+            with repo(request,submitted) as (r,csrf): return profile_of(r),csrf
+        await run_in_threadpool(authenticate)
+        if not request.headers.get("content-type","").startswith("multipart/form-data;"):
+            raise HTTPException(415,"Multipart upload required")
+        buf=bytearray()
+        try:
+            async with asyncio.timeout(15):
+                async for part in request.stream():
+                    buf.extend(part)
+                    if len(buf)>MAX_BYTES+65536: raise HTTPException(413,"Upload exceeds allowed size")
+        except TimeoutError: raise HTTPException(408,"Upload timed out")
+        delivered=False
+        async def receive():
+            nonlocal delivered
+            if delivered: return {"type":"http.request","body":b"","more_body":False}
+            delivered=True
+            return {"type":"http.request","body":bytes(buf),"more_body":False}
+        replay=Request(request.scope,receive)
+        try:
+            async with replay.form(max_files=1,max_fields=1,max_part_size=1024) as fields:
+                if set(fields.keys())!={"csrf","file"} or len(fields.multi_items())!=2 or not isinstance(fields["csrf"],str) or not isinstance(fields["file"],UploadFile):
+                    raise HTTPException(400,"Invalid upload fields")
+                current_profile,csrf=await run_in_threadpool(authenticate,fields["csrf"])
+                file=fields["file"]
+                data=await file.read(MAX_BYTES+1)
+                try:
+                    text=await run_in_threadpool(parse_document,file.filename or "",data)
+                    suggestions=ai.extract_profile(text)
+                except ValueError: raise HTTPException(400,"Document could not be processed")
+        finally:
+            buf.clear()
+        # No raw text, filenames, or extracted contact details are persisted.
+        draft={**current_profile,**{k:suggestions[k] for k in ("skills","roles","years")}}
+        review='<h1>Review résumé suggestions</h1><p>These are suggestions, not verified qualifications. Edit or remove incorrect fields. Confirming replaces the current profile; existing named snapshots remain.</p>'
+        if suggestions["review_education"]: review+='<p>Education mentioned: confirm the details manually.</p>'
+        if suggestions["review_certification"]: review+='<p>Certification mentioned: confirm the details manually.</p>'
+        return render(review+panel("Review and confirm",form(csrf,"profile",profile_fields(draft),"Confirm profile")),"profile")
 
     @app.post("/ui/action")
     async def action(request:Request):
