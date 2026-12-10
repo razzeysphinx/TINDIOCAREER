@@ -1,0 +1,6 @@
+# Placeholder domain only. Do not start until private staging is approved.
+# Restrict ingress to the approved private network before exposing this host.
+# Do not enable URL/access logging: OAuth callbacks contain authorization codes.
+career.example.invalid {
+    reverse_proxy 127.0.0.1:8000
+}

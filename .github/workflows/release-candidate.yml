@@ -1,0 +1,37 @@
+name: Release candidate audit and source package
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements-production-candidate.txt
+      - run: python -m pip check
+      - run: mkdir -p release-artifacts
+      - run: python -m pip freeze > release-artifacts/requirements-resolved-linux-py312.txt
+      - run: python -m scripts.release_inventory > release-artifacts/repository-inventory.json
+      - run: python -m pip install ruff bandit pip-audit
+      - run: python -m ruff check app scripts tests --select F821,F823
+      - name: Static security review report (heuristic, review required)
+        run: python -m bandit -r app scripts -f json -o release-artifacts/bandit-review.json --exit-zero
+      - run: python -m pip_audit --strict --no-deps --disable-pip -r release-artifacts/requirements-resolved-linux-py312.txt --format json --output release-artifacts/runtime-dependency-audit.json
+      - name: Package exact tracked source
+        run: |
+          git archive --format=zip --prefix=TINDIOCAREER/ --output=release-artifacts/TINDIOCAREER-source.zip HEAD
+          git rev-parse HEAD > release-artifacts/commit.txt
+          cd release-artifacts && sha256sum TINDIOCAREER-source.zip requirements-resolved-linux-py312.txt > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: private-release-candidate
+          path: release-artifacts/
+          retention-days: 14

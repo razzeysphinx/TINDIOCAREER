@@ -68,3 +68,6 @@ Operational tools: `scripts.staging_preflight`, `scripts.provision_account`, `sc
 [Advanced discovery](docs/W05/ADVANCED_DISCOVERY.md): approved employer-board connectors and experimental local semantic matching. Off by default; no unauthorized collection.
 
 Run `python -m scripts.w05_match_eval` for the authored learned/rule comparison and local timing. Not independent validation or production capacity proof.
+
+## Final private release candidate
+[Release instructions, audit scope, deferred setup and rollback](docs/RELEASE_CANDIDATE.md). GitHub Actions produces a private tracked-source package, runtime dependency snapshot and audit reports; verify both package and regression runs for the exact commit. Deploy examples are inert. No live services enabled. Do not deploy the synthetic auth harness.

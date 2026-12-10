@@ -85,7 +85,8 @@ class RequestGuard:
         async def secure_send(msg):
             if msg["type"]=="http.response.start":
                 overrides={b"cache-control":b"no-store",b"referrer-policy":b"same-origin",b"x-content-type-options":b"nosniff",
-                  b"x-frame-options":b"DENY",b"strict-transport-security":b"max-age=31536000"}
+                  b"x-frame-options":b"DENY",b"strict-transport-security":b"max-age=31536000",
+                  b"permissions-policy":b"camera=(), microphone=(), geolocation=()"}
                 msg={**msg,"headers":[(k,v) for k,v in msg.get("headers",[]) if k.lower() not in overrides]+list(overrides.items())}
             await send(msg)
         return await self.app(scope,receive,secure_send)
@@ -105,6 +106,18 @@ def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json,source_enab
             try: service.require_csrf(session,request.headers.get("x-csrf-token"))
             except Denied: raise HTTPException(403,"CSRF denied")
         return session
+
+    @app.get("/healthz")
+    def health():
+        # Generic readiness only: no DB identity, secrets or account information.
+        try:
+            for dsn in (app_dsn,auth_dsn):
+                with closing(psycopg.connect(dsn,autocommit=True,connect_timeout=3)) as conn:
+                    conn.execute("SET statement_timeout='3s'")
+                    conn.execute("SELECT 1").fetchone()
+        except psycopg.Error:
+            return JSONResponse({"status":"unavailable"},status_code=503)
+        return {"status":"ok"}
 
     @app.get("/")
     def home(): return RedirectResponse("/login",303)
@@ -220,6 +233,12 @@ def create_configured_app():
     config=GoogleConfig(os.environ["CAREER_STAGING_ORIGIN"],os.environ["CAREER_GOOGLE_CLIENT_ID"],os.environ["CAREER_GOOGLE_CLIENT_SECRET"])
     auth_dsn=os.environ["CAREER_AUTH_DSN"]; app_dsn=os.environ["CAREER_APP_DSN"]
     _validate_dsn(auth_dsn,"career_auth"); _validate_dsn(app_dsn,"career_app")
+    from .schema_migrations import files
+    expected=[(x[0],) for x in files()]
+    for dsn in (auth_dsn,app_dsn):
+        with closing(psycopg.connect(dsn,autocommit=True,connect_timeout=5)) as conn:
+            if conn.execute("SELECT version FROM career.schema_version ORDER BY version").fetchall()!=expected:
+                raise RuntimeError("Staging schema does not match this release")
     left,right=conninfo_to_dict(auth_dsn),conninfo_to_dict(app_dsn)
     if any(left.get(k)!=right.get(k) for k in ("host","port","dbname")):
         raise ValueError("One authoritative PostgreSQL database required")

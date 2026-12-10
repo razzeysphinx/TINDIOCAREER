@@ -4,7 +4,7 @@ Bubblewrap mounts only runtime directories and the two parser source files.
 ClamAV uses locally maintained signatures. No network or inherited credentials.
 No fallback to the ordinary subprocess parser in configured mode.
 """
-import os,sys,subprocess
+import os,sys,subprocess,time
 from pathlib import Path
 from threading import BoundedSemaphore
 from .core import MAX_BYTES
@@ -30,6 +30,9 @@ def sandbox_command(program,*,scanner=False):
     args.extend(["--proc","/proc","--dev","/dev","--size","67108864","--tmpfs","/tmp","--dir","/work","--chdir","/work","--setenv","HOME","/tmp","--setenv","PYTHONNOUSERSITE","1","--setenv","PYTHONDONTWRITEBYTECODE","1"])
     if scanner:
         if not CLAM.is_file() or not SIGNATURES.is_dir(): raise ValueError("Malware scanner unavailable.")
+        signatures=list(SIGNATURES.glob("daily.c[lv]d"))
+        if not signatures or not 0<=time.time()-max(p.stat().st_mtime for p in signatures)<=48*3600:
+            raise ValueError("Malware signatures missing or stale.")
         args.extend(["--ro-bind",str(SIGNATURES),str(SIGNATURES)])
     else:
         source=Path(__file__).resolve().parent

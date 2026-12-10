@@ -1,0 +1,27 @@
+# Example only. External work is disabled until approved policies are active.
+[Unit]
+Description=TINDIOCAREER personal integration worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tindiocareer
+Group=tindiocareer
+WorkingDirectory=/srv/tindiocareer/current
+EnvironmentFile=/etc/tindiocareer/worker.env
+Environment=PYTHONNOUSERSITE=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=OPENBLAS_NUM_THREADS=1
+ExecStart=/opt/tindiocareer-runtime/bin/python -m scripts.personal_worker --loop
+Restart=on-failure
+RestartSec=15
+UMask=0077
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+NoNewPrivileges=true
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target
