@@ -53,3 +53,6 @@ See [W05 local personal preview runbook](docs/W05/PERSONAL_PREVIEW.md). The exis
 Optional external AI drafting and private summary notifications: [configuration and remaining gates](docs/W05/OPTIONAL_INTEGRATIONS.md). Disabled by default; no keys, billing or external sends in CI.
 
 Configured Google sign-in candidate: [architecture and activation gates](docs/W05/CONFIGURED_AUTH.md). No provider credentials or hosting activated; separate staging factory, not a public production app.
+
+## Consolidated handover
+See [developer handover and deferred human-action checklist](docs/W05/DEVELOPER_HANDOVER.md). Schema preparation and configured personal source worker are explicit operator commands; no deployment or real data migration has occurred. `.env.example` lists configuration names only.

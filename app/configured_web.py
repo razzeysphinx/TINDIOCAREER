@@ -69,7 +69,7 @@ class RequestGuard:
             await send(msg)
         return await self.app(scope,receive,secure_send)
 
-def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json):
+def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json,source_enabled=False):
     app=FastAPI(title="TINDIOCAREER private staging candidate",docs_url=None,redoc_url=None,openapi_url=None)
     app.add_middleware(TrustedHostMiddleware,allowed_hosts=[urlsplit(config.origin).hostname])
     app.add_middleware(RequestGuard,origin=config.origin)
@@ -144,7 +144,36 @@ def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json):
         r.delete_cookie(SESSION,secure=True,httponly=True,samesite="lax",path="/")
         r.delete_cookie(FORM,secure=True,httponly=True,samesite="strict",path="/")
         return r
-    mount_visual(app,auth_dsn,app_dsn,auth,current,configured=True)
+    @app.post("/auth/delete-account")
+    async def delete_account(request:Request):
+        if request.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
+            raise HTTPException(415,"Form required")
+        body=await request.body()
+        if len(body)>1024: raise HTTPException(413,"Form too large")
+        try:
+            values=parse_qs(body.decode(),strict_parsing=True,max_num_fields=2)
+            if set(values)!={"csrf","confirmation"} or any(len(v)!=1 for v in values.values()) or values["confirmation"][0]!="DELETE MY ACCOUNT":
+                raise ValueError()
+            csrf=values["csrf"][0]
+        except (ValueError,UnicodeError): raise HTTPException(400,"Explicit deletion confirmation required")
+        def remove():
+            from .postgres_preview import tenant_transaction
+            from .postgres_privacy import delete_account as purge
+            with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
+                service=auth(conn); session=current(request,service)
+                try: service.require_csrf(session,csrf)
+                except Denied: raise HTTPException(403,"CSRF denied")
+                if not conn.execute("SELECT 1 FROM career.auth_sessions WHERE digest=%s AND created_at>now()-interval '5 minutes'",(session.digest,)).fetchone():
+                    raise HTTPException(403,"Reauthenticate before deletion")
+            with closing(psycopg.connect(app_dsn,autocommit=True)) as conn:
+                with tenant_transaction(conn,session.user_id) as repo: purge(repo)
+        await run_in_threadpool(remove)
+        r=RedirectResponse("/login",303)
+        r.delete_cookie(SESSION,secure=True,httponly=True,samesite="lax",path="/")
+        r.delete_cookie(FORM,secure=True,httponly=True,samesite="strict",path="/")
+        return r
+
+    mount_visual(app,auth_dsn,app_dsn,auth,current,configured=True,source_enabled=source_enabled)
     return app
 
 def _validate_dsn(dsn,role):
@@ -170,4 +199,4 @@ def create_configured_app():
     left,right=conninfo_to_dict(auth_dsn),conninfo_to_dict(app_dsn)
     if any(left.get(k)!=right.get(k) for k in ("host","port","dbname")):
         raise ValueError("One authoritative PostgreSQL database required")
-    return _make_app(config,auth_dsn,app_dsn)
+    return _make_app(config,auth_dsn,app_dsn,source_enabled=os.getenv("CAREER_ENABLE_CONFIGURED_SOURCE")=="yes")

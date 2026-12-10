@@ -70,7 +70,7 @@ def profile_fields(p):
         fields+=field(k.replace("_"," ").title(),k,p["weights"][i])
     return fields
 
-def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match",configured=False):
+def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match",configured=False,source_enabled=False):
     if page=="dashboard":
         d=r.dashboard()
         stats="".join(f'<div class="stat"><span class="label">{E(k.title())}</span><span class="value">{d[k]}</span></div>' for k in ("saved","applied","interviews","offers","reminders"))
@@ -88,13 +88,15 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             fixture_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} — {E(m["tier"])}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Synthetic Himalayas-shaped fixture; no external Apply link.</p>'+form(token,"save_fixture",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save fixture")))
         fixture_section=panel("Synthetic catalog",filters+("".join(fixture_cards) or "<p>No fresh matching fixtures.</p>"))
         live_cards=[]
-        for j in ([] if configured else pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort)):
+        for j in ([] if configured and not source_enabled else pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort)):
+            if configured and j["mode"]!="local-personal": continue
             m=j["match"]
             relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
             source=(f'<p>Source: <a href="{E(j["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a></p><a href="{E(j["apply_url"])}" target="_blank" rel="noopener noreferrer">Apply manually (original link)</a>' if j["mode"]=="local-personal" else '<p>Synthetic detail-confirmation rehearsal. No external Apply link.</p>')
             live_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} · {E(m["tier"])}</p><p>Checked: {E(j["checked"])} UTC</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p>'+source+form(token,"save_verified",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save verified opportunity")))
         fixture_section+=panel("Detail-verified source catalog","".join(live_cards) or "<p>No fresh detail-verified listings. Live source is disabled by default.</p>")
-        if configured: fixture_section=panel("Source access","<p>Live catalog is disabled in configured staging until source permissions and operational acceptance are verified.</p>")
+        if configured:
+            fixture_section=panel("Source access",filters+("".join(live_cards) or "<p>No fresh, authorized listings. Source access remains disabled until operator activation.</p>") if source_enabled else "<p>Live catalog is disabled in configured staging until source permissions and operational acceptance are verified.</p>")
         return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
     if page=="saved":
         rows=r.items()
@@ -108,6 +110,7 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             fields+=field(k.replace("_"," ").title(),k,x[k], "date" if k.endswith("_date") else "text")
         fields+=area("Private notes","notes",x["notes"])+check("Confirm actual manual submission","confirm_applied")
         events="".join(f'<p>{E(e["new_status"])} · {E(e["created_at"])} · {E(e["detail"])}</p>' for e in r.history(ident))
+        if configured and not source_enabled and x["source"]=="himalayas": x={**x,"apply_url":None,"source_url":None}
         original=f'<a href="{E(x["apply_url"])}" target="_blank" rel="noopener noreferrer">Open original listing manually</a>' if x["apply_url"] else '<p>Provider listing unavailable.</p>'
         if x["source_url"]:
             original+=f'<p>Source: <a href="{E(x["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a> · Last checked: {E(x["source_checked"])} UTC. Verify availability on the original page.</p>'
@@ -131,10 +134,12 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         s=r.settings()
         fields=field("Country","country",s["country"])+select("Work mode","work_mode",("Remote","Hybrid","On-site","Any"),s["work_mode"])+field("Employment types, comma-separated","employment_types",", ".join(s["employment_types"]))+select("Time zone","timezone",("Asia/Manila","UTC","America/New_York","Europe/London","Asia/Singapore","Australia/Sydney"),s["timezone"])+check("Enable follow-up reminders","reminders_enabled",s["reminders_enabled"])+select("Summary preference (delivery disabled)","summary_frequency",("off","daily","weekly"),s["summary_frequency"])+field("Quiet start","quiet_start",s["quiet_start"],"time")+field("Quiet end","quiet_end",s["quiet_end"],"time")
         searches="".join(panel(x["name"],f'<p>{E(x["query"])} · {E(x["sort_order"])}</p>'+form(token,"delete_search","","Delete search",x["id"])) for x in r.searches())
-        return '<h1>Workspace settings</h1>'+panel("Preferences",form(token,"settings",fields,"Save preferences"))+panel("Save keyword search",form(token,"search",field("Search name","name")+field("Keyword","query"),"Save search"))+searches
+        privacy='<section class="panel"><h2>Your data</h2><p><a href="/ui/export-workspace">Download your private workspace as JSON</a></p><p>Provider catalogs and authentication tokens are excluded.</p></section>'
+        if configured: privacy+='<section class="panel"><h2>Delete your account</h2><p>This deletes the active account and private workspace. Reauthenticate first. Backup retention and external provider copies are separate.</p><form method="post" action="/auth/delete-account"><input type="hidden" name="csrf" value="'+E(token)+'"><label>Type DELETE MY ACCOUNT<input name="confirmation" required></label><button class="danger">Permanently delete account</button></form></section>'
+        return '<h1>Workspace settings</h1>'+privacy+panel("Preferences",form(token,"settings",fields,"Save preferences"))+panel("Save keyword search",form(token,"search",field("Search name","name")+field("Keyword","query"),"Save search"))+searches
     raise HTTPException(404,"Page not found")
 
-def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False):
+def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_enabled=False):
     @contextmanager
     def repo(request,submitted=None):
         with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
@@ -161,6 +166,13 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False):
     def start(request:Request):
         with repo(request): return RedirectResponse("/ui/dashboard",303)
 
+    @app.get("/ui/export-workspace")
+    def export_workspace(request:Request):
+        from .postgres_privacy import export_workspace as export
+        from fastapi.responses import Response
+        with repo(request) as (r,_):
+            return Response(export(r),media_type="application/json",headers={"Content-Disposition":"attachment; filename=tindiocareer-workspace.json"})
+
     @app.get("/ui/download/{ident}")
     def download(request:Request,ident:UUID):
         with repo(request) as (r,_):
@@ -170,11 +182,11 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False):
     @app.get("/ui/{page}")
     def view(request:Request,page:str,id:UUID|None=None,q:str="",geo:str="any",employment:str="",minimum:str="",currency:str="PHP",sort:str="match"):
         if page not in PAGES or len(q)>100: raise HTTPException(404,"Page not found")
-        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort,configured),page,csrf)
+        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort,configured,source_enabled),page,csrf)
 
     def perform(request,data):
         action=data.get("action","")
-        if configured and action in ("save_fixture","save_verified"): raise HTTPException(403,"Source integration disabled in configured staging")
+        if configured and (action=="save_fixture" or (action=="save_verified" and not source_enabled)): raise HTTPException(403,"Source integration disabled in configured staging")
         val=lambda k:data.get(k,"")
         def confirmed():
             if val("confirm")!="yes": raise HTTPException(400,"Confirmation required")
@@ -187,6 +199,8 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False):
             elif action=="save_fixture":
                 pgd.save_fixture(r,val("ref"),val("label")); target="saved"
             elif action=="save_verified":
+                if configured and not r.conn.execute("SELECT 1 FROM career.live_visible WHERE ref=%s AND mode='local-personal'",(val("ref"),)).fetchone():
+                    raise HTTPException(404,"Listing unavailable")
                 pgl.save_verified(r,val("ref"),val("label")); target="saved"
             elif action=="profile":
                 fields={k:val(k) for k in FIELDS}

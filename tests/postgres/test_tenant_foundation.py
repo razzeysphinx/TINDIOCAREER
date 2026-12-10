@@ -24,12 +24,9 @@ def setup():
         admin.execute("CREATE ROLE career_auth LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("CREATE ROLE career_discovery LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
-        with admin.transaction():
-            admin.execute(Path("db/postgres/001_tenant_foundation.sql").read_text(),prepare=False)
-            admin.execute(Path("db/postgres/002_auth_sessions.sql").read_text(),prepare=False)
-            admin.execute(Path("db/postgres/003_discovery_fixture.sql").read_text(),prepare=False)
-            admin.execute(Path("db/postgres/004_live_candidate.sql").read_text(),prepare=False)
-            admin.execute(Path("db/postgres/005_oidc_challenges.sql").read_text(),prepare=False)
+        from app.schema_migrations import apply
+        assert apply(admin)==[1,2,3,4,5,6]
+        assert apply(admin)==[]
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
         admin.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES('https://synthetic.invalid','alice',%s),('https://synthetic.invalid','bob',%s)",(a,b))
@@ -810,3 +807,35 @@ def test_configured_factory_disabled_by_default(monkeypatch):
     from app.configured_web import create_configured_app
     monkeypatch.delenv("CAREER_ENABLE_CONFIGURED_STAGING",raising=False)
     with pytest.raises(RuntimeError,match="disabled"): create_configured_app()
+
+
+def test_schema_registry_refuses_changed_history(setup):
+    from app.schema_migrations import apply
+    with psycopg.connect(DSN,autocommit=True) as admin:
+        old=admin.execute("SELECT sha256 FROM career.migration_registry WHERE version=1").fetchone()[0]
+        admin.execute("UPDATE career.migration_registry SET sha256='changed' WHERE version=1")
+        try:
+            with pytest.raises(ValueError,match="checksum"): apply(admin)
+        finally: admin.execute("UPDATE career.migration_registry SET sha256=%s WHERE version=1",(old,))
+        assert apply(admin)==[]
+
+def test_private_workspace_export_and_account_delete(conn,migration_owner,setup):
+    import json
+    from app.postgres_privacy import export_workspace,delete_account
+    with tenant_transaction(conn,migration_owner) as r:
+        r.confirm_profile(skills="sql")
+        app=r.add_manual_job("Privacy synthetic","Example","https://example.test/privacy-delete")
+        r.save_document("user-document","Private note","Own document",app)
+        export=json.loads(export_workspace(r))
+        assert export["workspace"]["profiles"][0]["payload"]["skills"]==["sql"]
+        assert len(export["workspace"]["manual_jobs"])==1
+        assert export["workspace"]["document_drafts"][0]["content"]=="Own document"
+        assert "auth_sessions" not in export["workspace"]
+        assert "fixture_listings" not in export["workspace"]
+    with tenant_transaction(conn,setup[0]) as r:
+        assert "Privacy synthetic" not in export_workspace(r)
+    with tenant_transaction(conn,migration_owner) as r: delete_account(r)
+    with psycopg.connect(DSN,autocommit=True) as admin:
+        assert not admin.execute("SELECT 1 FROM career.accounts WHERE id=%s",(migration_owner,)).fetchone()
+        assert not admin.execute("SELECT 1 FROM career.document_drafts WHERE user_id=%s",(migration_owner,)).fetchone()
+        assert admin.execute("SELECT count(*) FROM career.accounts WHERE id IN (%s,%s)",setup).fetchone()[0]==2

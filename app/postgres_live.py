@@ -24,8 +24,18 @@ CHECK_TTL=timedelta(minutes=15)
 def utcnow(): return datetime.now(timezone.utc)
 def ref(guid): return hashlib.sha256(guid.encode()).hexdigest()
 
-def configure(conn,owner,*,mode="rehearsal",accepted=False,enabled=True,clock=utcnow):
-    _guard(conn)
+def _source_guard(conn,configured):
+    if not configured:
+        _guard(conn)
+    else:
+        if os.getenv("CAREER_ENABLE_CONFIGURED_SOURCE")!="yes" or conn.info.user!="career_discovery" or not conn.autocommit:
+            raise ValueError("Configured source worker disabled or incorrect role")
+        if conn.info.get_parameters().get("sslmode")!="verify-full" or not conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()[0]:
+            raise ValueError("Verified TLS required for configured source worker")
+
+def configure(conn,owner,*,mode="rehearsal",accepted=False,enabled=True,clock=utcnow,configured=False):
+    _source_guard(conn,configured)
+    if configured and mode!="local-personal": raise ValueError("Configured source is personal only")
     if mode not in ("rehearsal","local-personal") or type(enabled) is not bool:
         raise ValueError("Invalid source mode")
     if enabled and not accepted: raise ValueError("Explicit source terms acceptance required")
@@ -37,7 +47,7 @@ def configure(conn,owner,*,mode="rehearsal",accepted=False,enabled=True,clock=ut
         conn.execute("""UPDATE career.live_source SET owner_id=%s,mode=%s,enabled=%s,
           revision=%s,policy_expires=%s,generation=%s,reservation=NULL,health=%s WHERE source=%s""",
           (owner,mode,enabled,LIVE_REVISION if mode=="local-personal" else TEST_REVISION,
-           now+timedelta(days=1) if enabled else now,uuid4(),"enabled" if enabled else "disabled",SOURCE))
+           now+timedelta(days=30 if configured else 1) if enabled else now,uuid4(),"enabled" if enabled else "disabled",SOURCE))
     # Revocation/re-acceptance never resets request counters, suspension or cooldown.
 
 def _retry_delay(value,now):
@@ -55,14 +65,14 @@ def _valid(row,now):
 STATE="""SELECT owner_id,mode,enabled,revision,policy_expires,generation,suspended,
  budget_day,requests,next_allowed,next_search,reservation FROM career.live_source WHERE source=%s FOR UPDATE"""
 
-def tick(conn,*,clock=utcnow,transport=None):
+def tick(conn,*,clock=utcnow,transport=None,configured=False):
     """Exactly one request per explicit tick; no retries or automatic activation.
 
     The test transport is allowed only in rehearsal mode. Real transport is
     allowed only in explicitly enabled local-personal mode. Generic Philippines
     search only; never send a profile or private user-specific query.
     """
-    _guard(conn); now=clock(); day=now.astimezone(timezone.utc).date()
+    _source_guard(conn,configured); now=clock(); day=now.astimezone(timezone.utc).date()
     with conn.transaction():
         s=conn.execute(STATE,(SOURCE,)).fetchone()
         conn.execute("DELETE FROM career.live_candidates WHERE expires<=%s",(now,))
@@ -70,6 +80,7 @@ def tick(conn,*,clock=utcnow,transport=None):
         if not _valid(s,now):
             conn.execute("DELETE FROM career.live_candidates")
             return "denied"
+        if configured and s[1]!="local-personal": return "denied"
         if s[1]=="rehearsal" and transport is None: return "rehearsal transport required"
         if s[1]=="local-personal" and transport is not None: raise ValueError("Injected transport forbidden in live mode")
         if s[9]>now: return "not due"
@@ -144,7 +155,7 @@ def tick(conn,*,clock=utcnow,transport=None):
                 else:
                     conn.execute("DELETE FROM career.live_confirmed WHERE ref=%s",(key,))
         if kind=="search":
-            conn.execute("UPDATE career.live_source SET next_search=%s,health='search partial',reservation=NULL WHERE source=%s",(ended+timedelta(hours=1),SOURCE))
+            conn.execute("UPDATE career.live_source SET next_search=%s,health='search partial',reservation=NULL WHERE source=%s",(ended+timedelta(hours=12 if configured else 1),SOURCE))
             # Bound pending candidates; unseen candidates are not treated as closed.
             conn.execute("""DELETE FROM career.live_candidates WHERE ref IN
               (SELECT ref FROM career.live_candidates ORDER BY updated DESC,ref OFFSET 100)""")
