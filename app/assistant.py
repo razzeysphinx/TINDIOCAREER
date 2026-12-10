@@ -1,4 +1,8 @@
 """Truthful local application-writing templates; no external AI or auto-submit."""
+def _display(value):
+    names={"python":"Python","sql":"SQL","api":"API","seo":"SEO","crm":"CRM","javascript":"JavaScript","typescript":"TypeScript","node.js":"Node.js","next.js":"Next.js","n8n":"n8n","ui":"UI","ux":"UX","figma":"Figma","excel":"Excel"}
+    return names.get(value.casefold(),value.title())
+
 def generate(profile,*,title,company,achievement="",motivation="",tone="professional"):
     title=title.strip(); company=company.strip(); achievement=achievement.strip(); motivation=motivation.strip()
     if not title or len(title)>200 or not company or len(company)>200: raise ValueError("Enter a job title and company.")
@@ -6,9 +10,9 @@ def generate(profile,*,title,company,achievement="",motivation="",tone="professi
     if tone not in ("professional","warm","concise"): raise ValueError("Choose a writing tone.")
     roles=profile.get("roles",[]); skills=profile.get("skills",[]); years=profile.get("years")
     background=[]
-    if roles: background.append("My confirmed background includes "+", ".join(roles[:3])+".")
+    if roles: background.append("My confirmed background includes "+", ".join(_display(x) for x in roles[:3])+".")
     if years is not None: background.append(f"I have confirmed {years:g} years of overall experience.")
-    if skills: background.append("My confirmed skills include "+", ".join(skills[:8])+".")
+    if skills: background.append("My confirmed skills include "+", ".join(_display(x) for x in skills[:8])+".")
     if achievement: background.append("A relevant example I would like to highlight: "+achievement)
     if not background: background.append("I would welcome the opportunity to discuss how my background could support your team.")
     opener={"professional":"I am writing to express my interest in","warm":"I was pleased to find the opportunity for","concise":"I am applying for"}[tone]
