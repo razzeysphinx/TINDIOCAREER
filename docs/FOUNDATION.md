@@ -34,3 +34,7 @@ Resume upload -> Extract and confirm profile -> Matching <- Normalize and dedupl
 Local runtime uses no paid API or hosting. Hardware/internet excluded. Paid tiers and 10/100/1,000/10,000-user scenarios unverified. No spending or upgrade authorized.
 
 Source permission ambiguity, geographic eligibility often unknown, stale listings, lexical ranking misses context and negation, parser risks, local preview lacks authentication and encrypted storage, limited test coverage. Use synthetic resumes only until privacy controls are ready.
+
+## W01 documentation update — 2026-12-10
+
+Research and design baseline committed under [W01](W01/): [competitor scan](W01/COMPETITORS.md), [source matrix](W01/SOURCE_MATRIX.md), [architecture and ERD](W01/ARCHITECTURE.md), [costs and acceptance gates](W01/COSTS_AND_GATES.md), [design addendum](W01/DESIGN_ADDENDUM.md). The initial integration candidate is Himalayas because its API terms explicitly allow own-app integrations subject to link, attribution, expiry and redistribution rules. This is a proposed source-specific gate, not permission for all job boards. Research remains incomplete as detailed in the W01 documents. No live collection, paid calls, cloud database or deployment activated. Next: W02 fixture-first adapter and policy enforcement while closing W01 research gaps; no live access before source-specific gate.
