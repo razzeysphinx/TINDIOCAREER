@@ -109,7 +109,7 @@ def ranked(repo,q="",geo="any",employment="",minimum=None,currency="PHP",sort="m
         if q and q.casefold() not in (j["title"]+" "+j["company"]+" "+" ".join(j["categories"] or [])).casefold(): continue
         if geo!="any" and j["geo"]!=geo: continue
         if employment and j["employment"]!=employment: continue
-        if minimum is not None and (j["currency"]!=currency or j["period"]!="monthly" or j["salary_min"] is None or j["salary_min"]<minimum): continue
+        if minimum is not None and (j["currency"]!=currency or j["period"]!="monthly" or j["salary_min"] is None or __import__("decimal").Decimal(str(j["salary_min"]))<minimum): continue
         rows.append((j,ai.match(p,ai.from_listing(j)),ref))
     rows.sort(key=lambda x:(bool(x[1]["conflicts"]),x[1]["score"] is None,-(x[1]["score"] or 0),x[0]["title"],x[2]) if sort=="match" else (-x[0]["updated"],x[2]))
     # No external URL in fixture output; never present a synthetic Apply button.

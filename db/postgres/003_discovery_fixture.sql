@@ -3,9 +3,9 @@ GRANT USAGE ON SCHEMA career TO career_discovery;
 CREATE TABLE career.fixture_source (
   source text PRIMARY KEY CHECK(source='himalayas'),
   enabled boolean NOT NULL DEFAULT false,
-  policy_expires timestamptz NOT NULL DEFAULT '-infinity',
+  policy_expires timestamptz NOT NULL DEFAULT '1970-01-01 00:00:00+00',
   suspended boolean NOT NULL DEFAULT false,
-  next_allowed timestamptz NOT NULL DEFAULT '-infinity',
+  next_allowed timestamptz NOT NULL DEFAULT '1970-01-01 00:00:00+00',
   budget_day date NOT NULL DEFAULT (now() AT TIME ZONE 'UTC')::date,
   requests integer NOT NULL DEFAULT 0 CHECK(requests BETWEEN 0 AND 12),
   health text NOT NULL DEFAULT 'disabled'

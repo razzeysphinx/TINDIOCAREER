@@ -507,7 +507,7 @@ def catalog(setup):
     with psycopg.connect("postgresql://career_discovery:synthetic_ci_only@127.0.0.1:5432/career_test",autocommit=True) as db:
         with psycopg.connect(DSN,autocommit=True) as admin:
             admin.execute("DELETE FROM career.fixture_listings")
-            admin.execute("UPDATE career.fixture_source SET enabled=false,suspended=false,requests=0,next_allowed='-infinity',policy_expires='-infinity',budget_day=(now() AT TIME ZONE 'UTC')::date")
+            admin.execute("UPDATE career.fixture_source SET enabled=false,suspended=false,requests=0,next_allowed='1970-01-01 00:00:00+00',policy_expires='1970-01-01 00:00:00+00',budget_day=(now() AT TIME ZONE 'UTC')::date")
         yield db
         pg.configure(db,False)
 
@@ -550,6 +550,7 @@ def test_fixture_dedup_expiry_and_private_tracker(catalog,conn,setup):
         assert pg.ranked(r)==[]
         assert r.detail(app)["label"]=="My private fixture label" and r.detail(app)["apply_url"] is None
         with pytest.raises(LookupError): pg.save_fixture(r,ref,"Expired")
+        r.delete_application(app)
     pg.configure(catalog,False)
     assert catalog.execute("SELECT count(*) FROM career.fixture_listings").fetchone()[0]==0
 
