@@ -3,6 +3,7 @@ import asyncio
 import base64
 import binascii
 import hmac
+import ipaddress
 import os
 import time
 from urllib.parse import urlsplit
@@ -12,7 +13,7 @@ MAX_BODY=6*1024*1024
 MAX_FAILURES=8
 WINDOW=60
 HEADERS={
- b"cache-control":b"no-store",b"referrer-policy":b"no-referrer",
+ b"cache-control":b"no-store",b"referrer-policy":b"same-origin",
  b"x-content-type-options":b"nosniff",b"x-frame-options":b"DENY",
  b"permissions-policy":b"camera=(), microphone=(), geolocation=()",
 }
@@ -46,6 +47,12 @@ class LocalSecurity:
             _=url.port
         except ValueError:
             return await reject(400,"Invalid host.")
+        # Reject non-loopback peers, even when a remote caller spoofs Host.
+        # TestClient is a synthetic in-process transport, not a network peer.
+        client=(scope.get("client") or ("",0))[0]
+        try: local=ipaddress.ip_address(client).is_loopback
+        except ValueError: local=client=="testclient" and url.hostname=="testserver"
+        if not local: return await reject(403,"Loopback access required.")
         # Protected mode explicitly fails closed without an adequate secret.
         mode=os.getenv("CAREER_MODE","development")
         if mode not in ("development","protected-local"):

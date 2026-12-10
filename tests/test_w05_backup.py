@@ -47,3 +47,14 @@ def test_wrong_passphrase_tamper_and_missing_source(tmp_path):
     with pytest.raises(ValueError,match="authentication failed"): backup.restore_backup(enc,out,PASSWORD)
     assert not out.exists()
     with pytest.raises(FileNotFoundError): backup.create_backup(tmp_path/"missing.sqlite3",tmp_path/"new.tcbackup",PASSWORD)
+
+
+def test_backup_includes_committed_wal_data(tmp_path):
+    source=tmp_path/"wal.sqlite3"; encrypted=tmp_path/"wal.tcbackup"; restored=tmp_path/"wal-recovered.sqlite3"
+    with closing(core.connect(source)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0]=="wal"
+        core.add_job(db,"WAL committed record","Example","Remote","https://example.test/wal","sql")
+        backup.create_backup(source,encrypted,PASSWORD)
+        backup.restore_backup(encrypted,restored,PASSWORD)
+        with closing(core.connect(restored)) as recovered:
+            assert recovered.execute("SELECT title FROM jobs").fetchone()[0]=="WAL committed record"

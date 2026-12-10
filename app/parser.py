@@ -2,10 +2,19 @@
 import os
 import subprocess
 import sys
+from threading import BoundedSemaphore
 from pathlib import Path
 from .core import MAX_BYTES
 
+_SLOTS=BoundedSemaphore(2)
+
 def parse_document(name,data):
+    if not _SLOTS.acquire(blocking=False):
+        raise ValueError("Document processor busy; try again later.")
+    try: return _parse_document(name,data)
+    finally: _SLOTS.release()
+
+def _parse_document(name,data):
     suffix=Path(name).suffix.lower()
     if suffix not in (".txt",".pdf",".docx") or not data or len(data)>MAX_BYTES:
         raise ValueError("Choose a supported document up to 5 MiB.")
