@@ -93,7 +93,10 @@ def sync_fixture(conn,query="",*,now=None,transport=d.demo_transport):
             (now+timedelta(seconds=INTERVAL),SOURCE))
     return "fixture partial"
 
-def ranked(repo,q="",geo="any",employment="",minimum=None,currency="PHP",sort="match"):
+def ranked(repo,q="",geo="any",employment="",minimum=None,currency="PHP",sort="match",ranker="rules"):
+    if ranker not in ("rules","learned"): raise ValueError("Invalid ranking engine")
+    from . import learned_match
+    matcher=learned_match.match if ranker=="learned" else ai.match
     clean_text(q,100)
     if geo not in ("any","compatible","conflict","unknown") or sort not in ("match","newest"):
         raise ValueError("Invalid filter")
@@ -110,7 +113,7 @@ def ranked(repo,q="",geo="any",employment="",minimum=None,currency="PHP",sort="m
         if geo!="any" and j["geo"]!=geo: continue
         if employment and j["employment"]!=employment: continue
         if minimum is not None and (j["currency"]!=currency or j["period"]!="monthly" or j["salary_min"] is None or __import__("decimal").Decimal(str(j["salary_min"]))<minimum): continue
-        rows.append((j,ai.match(p,ai.from_listing(j)),ref))
+        rows.append((j,matcher(p,ai.from_listing(j)),ref))
     rows.sort(key=lambda x:(bool(x[1]["conflicts"]),x[1]["score"] is None,-(x[1]["score"] or 0),x[0]["title"],x[2]) if sort=="match" else (-x[0]["updated"],x[2]))
     # No external URL in fixture output; never present a synthetic Apply button.
     return [dict(ref=ref,title=j["title"],company=j["company"],geo=j["geo"],employment=j["employment"],salary_min=j["salary_min"],salary_max=j["salary_max"],currency=j["currency"],period=j["period"],match=m) for j,m,ref in rows]

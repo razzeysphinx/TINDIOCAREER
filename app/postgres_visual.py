@@ -75,7 +75,7 @@ def profile_fields(p):
         fields+=field(k.replace("_"," ").title(),k,p["weights"][i])
     return fields
 
-def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match",configured=False,source_enabled=False,view_mode="list"):
+def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match",configured=False,source_enabled=False,view_mode="list",ranker="rules"):
     if page=="dashboard":
         d=r.dashboard()
         stats="".join(f'<div class="stat"><span class="label">{E(k.title())}</span><span class="value">{d[k]}</span></div>' for k in ("saved","applied","interviews","offers","reminders"))
@@ -87,9 +87,10 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         rows=[x for x in r.list_manual_jobs() if not q or q.casefold() in (x["title"]+" "+x["company"]+" "+x["skills"]).casefold()]
         p=profile_of(r)
         provenance={str(row[0]):row[1] for row in r.conn.execute("SELECT manual_job_id,source FROM career.manual_import_provenance WHERE user_id=%s",(r.user_id,))}
-        results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"])+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"} · {E(provenance.get(str(x["id"]),"manual"))} import; verify current availability.</p>'+form(token,"delete_import",check("Confirm permanent deletion of imported job and linked tracker records","confirm"),"Delete import",x["id"])) for x in rows)
-        catalog=[] if configured else pgd.ranked(r,q,geo,employment,minimum or None,currency,sort)
-        filters=f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}<button>Filter catalog</button></form>'
+        results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"],semantic=ranker=="learned")+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"} · {E(provenance.get(str(x["id"]),"manual"))} import; verify current availability.</p>'+form(token,"delete_import",check("Confirm permanent deletion of imported job and linked tracker records","confirm"),"Delete import",x["id"])) for x in rows)
+        catalog=[] if configured else pgd.ranked(r,q,geo,employment,minimum or None,currency,sort,ranker=ranker)
+        filters=f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}{select("Ranking method","ranker",("rules","learned"),ranker)}<button>Filter catalog</button></form>'
+        if ranker=="learned": filters+='<p>Experimental learned ranking blends 20% local semantic similarity with the evidence score. Not independently validated. Required skills and eligibility still need review.</p>'
         fixture_cards=[]
         for j in catalog:
             m=j["match"]
@@ -97,7 +98,7 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             fixture_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} — {E(m["tier"])}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Synthetic Himalayas-shaped fixture; no external Apply link.</p>'+form(token,"save_fixture",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save fixture")))
         fixture_section=panel("Synthetic catalog",filters+("".join(fixture_cards) or "<p>No fresh matching fixtures.</p>"))
         live_cards=[]
-        for j in ([] if configured and not source_enabled else pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort)):
+        for j in ([] if configured and not source_enabled else pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort,ranker=ranker)):
             if configured and j["mode"]!="local-personal": continue
             m=j["match"]
             relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
@@ -111,7 +112,7 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             cards=[]
             for j in boards.visible(r):
                 if q and q.casefold() not in (j["title"]+" "+j["company"]+" "+j["location"]).casefold(): continue
-                cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["location"])} · {E(j["source"])} · snapshot checked {E(j["checked_at"])}. Confirm availability on the employer page.</p>'+match_view(p,j["title"],"")+f'<a href="{E(j["url"])}" target="_blank" rel="noopener noreferrer">Original employer listing</a>'+form(token,"save_board",f'<input type="hidden" name="source" value="{E(j["source"])}"><input type="hidden" name="ref" value="{E(j["ref"])}">',"Save permitted record")))
+                cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["location"])} · {E(j["source"])} · snapshot checked {E(j["checked_at"])}. Confirm availability on the employer page.</p>'+match_view(p,j["title"],"",semantic=ranker=="learned")+f'<a href="{E(j["url"])}" target="_blank" rel="noopener noreferrer">Original employer listing</a>'+form(token,"save_board",f'<input type="hidden" name="source" value="{E(j["source"])}"><input type="hidden" name="ref" value="{E(j["ref"])}">',"Save permitted record")))
             board_section=panel("Employer-authorized board snapshots","".join(cards) or "<p>No fresh approved employer snapshots.</p>")
         batch=panel("Import permitted records",'<p>Paste user-created CSV or employer-authorized Greenhouse, Lever or Ashby JSON. No remote fetch. Import only records you have permission to retain; entries are historical tracking records, not verified open vacancies. CSV columns: title,company,url,location,skills (last two optional).</p>'+form(token,"batch_import",select("Format","format",imports.FORMATS,"csv")+field("Employer name (ATS formats)","company")+field("Board identifier (ATS formats)","board")+field("Permission record reference (not secret)","permission")+area("CSV or authorized JSON","raw")+check("I have permission to retain these records for my private use","confirm"),"Import records"))
         return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+board_section+batch+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+area("Preferred skills","preferred")+field("Minimum years of experience","min_years")+field("Required credentials","certifications")+select("Geographic eligibility","match_geo",("unknown","compatible","conflict"),"unknown")+field("Monthly salary maximum","salary_max")+field("Salary currency","salary_currency")+check("I reviewed the requirements","reviewed")+check("Compare experimental learned semantic match","semantic"),"Estimate relevance"))
@@ -191,10 +192,11 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
         except (ValueError,TypeError,psycopg.errors.CheckViolation,psycopg.errors.StringDataRightTruncation): raise HTTPException(400,"Invalid workspace input")
 
     def render(body,page,csrf=None):
+        title=next((label for key,_,label,_ in NAV_UI if key==page),"Career workspace")
         if configured:
             logout=(f'<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{E(csrf)}"><button class="secondary">Sign out</button></form>' if csrf else "")
-            return render_page('<div class="notice">Private configured staging — synthetic data only until release acceptance.</div>'+logout+body,page,navigation=NAV_UI,preview_label="CONFIGURED STAGING · PRIVATE")
-        return render_page('<div class="notice">Synthetic PostgreSQL preview — not for production or real CVs.</div>'+body,page,navigation=NAV_UI,preview_label="POSTGRESQL TEST · PRIVATE")
+            return render_page('<div class="notice">Private configured staging — synthetic data only until release acceptance.</div>'+logout+body,page,title=title,navigation=NAV_UI,preview_label="CONFIGURED STAGING · PRIVATE")
+        return render_page('<div class="notice">Synthetic PostgreSQL preview — not for production or real CVs.</div>'+body,page,title=title,navigation=NAV_UI,preview_label="POSTGRESQL TEST · PRIVATE")
 
     @app.get("/ui")
     def start(request:Request):
@@ -214,10 +216,11 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
             return PlainTextResponse(d["content"],headers={"Content-Disposition":f'attachment; filename="draft-{ident}.txt"'})
 
     @app.get("/ui/{page}")
-    def view(request:Request,page:str,id:UUID|None=None,q:str="",geo:str="any",employment:str="",minimum:str="",currency:str="PHP",sort:str="match",view:str="list"):
+    def view(request:Request,page:str,id:UUID|None=None,q:str="",geo:str="any",employment:str="",minimum:str="",currency:str="PHP",sort:str="match",view:str="list",ranker:str="rules"):
+        if ranker not in ("rules","learned"): raise HTTPException(400,"Invalid ranking engine")
         if view not in ("list","board"): raise HTTPException(400,"Invalid view")
         if page not in PAGES or len(q)>100: raise HTTPException(404,"Page not found")
-        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort,configured,source_enabled,view),page,csrf)
+        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort,configured,source_enabled,view,ranker),page,csrf)
 
     def perform(request,data):
         action=data.get("action","")

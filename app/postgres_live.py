@@ -169,7 +169,10 @@ def tick(conn,*,clock=utcnow,transport=None,configured=False):
         conn.execute("UPDATE career.live_source SET health='detail checked',reservation=NULL WHERE source=%s",(SOURCE,))
         return "detail checked"
 
-def ranked(repo,*,q="",geo="any",employment="",minimum=None,currency="PHP",sort="match"):
+def ranked(repo,*,q="",geo="any",employment="",minimum=None,currency="PHP",sort="match",ranker="rules"):
+    if ranker not in ("rules","learned"): raise ValueError("Invalid ranking engine")
+    from . import learned_match
+    matcher=learned_match.match if ranker=="learned" else ai.match
     clean_text(q,100)
     if geo not in ("any","compatible","conflict","unknown") or sort not in ("match","newest"):
         raise ValueError("Invalid filter")
@@ -184,7 +187,7 @@ def ranked(repo,*,q="",geo="any",employment="",minimum=None,currency="PHP",sort=
         if employment and j["employment"]!=employment: continue
         if minimum is not None and (j["currency"]!=currency or j["period"]!="monthly" or j["salary_min"] is None or __import__("decimal").Decimal(str(j["salary_min"]))<minimum): continue
         out.append(dict(ref=key,title=j["title"],company=j["company"],geo=j["geo"],employment=j["employment"],
-          match=ai.match(p,ai.from_listing(j)),mode=mode,checked=checked,expires=expires,updated=j["updated"],
+          match=matcher(p,ai.from_listing(j)),mode=mode,checked=checked,expires=expires,updated=j["updated"],
           salary_min=j["salary_min"],salary_max=j["salary_max"],currency=j["currency"],period=j["period"],
           source_url=j["guid"] if mode=="local-personal" else None,
           apply_url=j["apply_url"] if mode=="local-personal" else None))

@@ -503,6 +503,10 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
             context.route("**/*",lambda route:route.continue_() if route.request.url.startswith(origin+"/") else route.abort())
             page=context.new_page()
             page.goto(origin+"/ui/discover")
+            page.keyboard.press("Tab")
+            assert page.locator(":focus").inner_text()=="Skip to content"
+            page.keyboard.press("Enter")
+            assert page.locator(":focus").get_attribute("id")=="main"
             job=page.locator("form").filter(has=page.get_by_role("button",name="Save job",exact=True))
             job.locator('[name=title]').fill("Chromium PG synthetic")
             job.locator('[name=company]').fill("Example")
@@ -529,6 +533,14 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
                     response=page.goto(origin+"/ui/"+name)
                     assert response and response.status==200,(width,name)
                     assert page.locator("main").count()==1
+                    assert page.locator("main h1").count()==1
+                    assert page.locator('nav[aria-label="Main navigation"] [aria-current="page"]').count()==1
+                    assert page.locator("html").get_attribute("lang")=="en"
+                    assert page.title().strip()
+                    unlabeled=page.evaluate("""() => [...document.querySelectorAll('input:not([type=hidden]),select,textarea')].filter(e => e.getClientRects().length && !(e.labels && e.labels.length) && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e=>e.name)""")
+                    assert not unlabeled,(width,name,unlabeled)
+                    unnamed=page.evaluate("""() => [...document.querySelectorAll('button,a[href]')].filter(e=>e.getClientRects().length && !e.textContent.trim() && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e=>e.outerHTML.slice(0,120))""")
+                    assert not unnamed,(width,name,unnamed)
                     dims=page.evaluate("({scroll:document.documentElement.scrollWidth,width:innerWidth})")
                     assert dims["scroll"]<=dims["width"]+1,(width,name,dims)
                     if name in ("dashboard","discover","profile","settings"):
@@ -1042,3 +1054,45 @@ def test_experimental_match_form(auth_clients):
     csrf=login(a,key).json()["csrf"]
     response=a.post("/ui/action",data={"csrf":csrf,"action":"match","title":"Data analyst","skills":"sql","semantic":"yes"},follow_redirects=False)
     assert response.status_code==200 and "Experimental learned signal" in response.text
+
+
+def test_concurrent_private_workspace_reads(setup):
+    """Four independent synthetic owners; bounded repository load, not SaaS capacity."""
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+    owners=[uuid4() for _ in range(4)]
+    with psycopg.connect(DSN,autocommit=True) as admin:
+        for owner in owners: admin.execute("INSERT INTO career.accounts(id) VALUES(%s)",(owner,))
+    try:
+        with psycopg.connect(ROLE_DSN,autocommit=True) as c:
+            for index,owner in enumerate(owners):
+                with tenant_transaction(c,owner) as r:
+                    r.confirm_profile(skills="sql",roles="Data analyst")
+                    for n in range(100):
+                        r.add_manual_job(f"Load {index} role {n}",f"Private tenant {index}",f"https://example.test/load-{index}-{n}","Remote","sql")
+        def read(i):
+            owner=owners[i%4]
+            with psycopg.connect(ROLE_DSN,autocommit=True) as c:
+                with tenant_transaction(c,owner) as r:
+                    items=r.items()
+                    assert len(items)==100 and all(x["company"]==f"Private tenant {i%4}" for x in items)
+                    assert r.dashboard()["total"]==100
+                assert c.execute("SELECT count(*) FROM career.applications").fetchone()[0]==0
+            return True
+        start=time.perf_counter()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            assert all(pool.map(read,range(32)))
+        print(f"Concurrent private read rehearsal: 400 synthetic jobs, 4 owners, 32 reads, {time.perf_counter()-start:.3f}s.")
+    finally:
+        with psycopg.connect(DSN,autocommit=True) as admin:
+            for owner in owners: admin.execute("DELETE FROM career.accounts WHERE id=%s",(owner,))
+
+def test_learned_catalog_selection(catalog,auth_clients):
+    from app import postgres_discovery as pg
+    a,_,key=auth_clients
+    login(a,key)
+    pg.configure(catalog,True)
+    assert pg.sync_fixture(catalog)=="fixture partial"
+    response=a.get("/ui/discover?ranker=learned")
+    assert response.status_code==200 and "Experimental learned ranking" in response.text and "DEMO" in response.text
+    assert a.get("/ui/discover?ranker=invalid").status_code==400

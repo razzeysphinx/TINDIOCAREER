@@ -66,3 +66,5 @@ Workspace enhancement details: [authorized imports, milestone reminders, match a
 Operational tools: `scripts.staging_preflight`, `scripts.provision_account`, `scripts.reconcile_source_state`, and `scripts.postgres_backup`. All setup, approvals, secrets and live acceptance remain deferred. No public release or hosted migration performed.
 
 [Advanced discovery](docs/W05/ADVANCED_DISCOVERY.md): approved employer-board connectors and experimental local semantic matching. Off by default; no unauthorized collection.
+
+Run `python -m scripts.w05_match_eval` for the authored learned/rule comparison and local timing. Not independent validation or production capacity proof.

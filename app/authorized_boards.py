@@ -27,11 +27,11 @@ def configure(conn,owner,source,board,company,permission,*,accepted=False,enable
     if enabled and not accepted: raise ValueError("Explicit employer and provider collection/retention permission required.")
     now=now or datetime.now(timezone.utc)
     with tenant_transaction(conn,owner):
-        conn.execute("""INSERT INTO career.authorized_board_policy(user_id,source,board,company,permission_ref,enabled,expires_at,generation)
-          VALUES(%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(user_id,source) DO UPDATE
+        conn.execute("""INSERT INTO career.authorized_board_policy(user_id,source,board,company,permission_ref,enabled,expires_at,generation,next_allowed)
+          VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(user_id,source) DO UPDATE
           SET board=excluded.board,company=excluded.company,permission_ref=excluded.permission_ref,enabled=excluded.enabled,
           expires_at=excluded.expires_at,generation=excluded.generation,reservation=NULL""",
-          (owner,source,board,company,permission,enabled,now+timedelta(days=30) if enabled else now,uuid4()))
+          (owner,source,board,company,permission,enabled,now+timedelta(days=30) if enabled else now,uuid4(),now))
         conn.execute("DELETE FROM career.authorized_board_rows WHERE user_id=%s AND source=%s",(owner,source))
 
 def bounded(source,board):
