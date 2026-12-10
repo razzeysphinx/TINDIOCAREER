@@ -81,9 +81,9 @@ Check 390px, 768px, 1024px and 1440px widths, plus keyboard-only navigation and 
 
 ## Design reference application
 Reviewed public guidance from:
-- UI UX Pro Max: product-specific design systems, semantic tokens, resilient text, compact labels, contrast and responsive checks.
-- Awesome DESIGN.md: maintain one explicit source of truth for visual tokens and rules.
-- Impeccable: critique/audit/harden passes, avoid generic AI UI patterns, prioritize usability and error states.
-- Taste Skill: design screen-by-screen, keep one coherent system, use purposeful product UI, and verify in a real browser across widths.
+- UI UX Pro Max ([repository](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)): product-specific design systems, semantic tokens, resilient text, compact labels, contrast and responsive checks.
+- Awesome DESIGN.md ([repository](https://github.com/voltagent/awesome-design-md)): maintain one explicit source of truth for visual tokens and rules.
+- Impeccable ([repository](https://github.com/pbakaus/impeccable)): critique/audit/harden passes, avoid generic AI UI patterns, prioritize usability and error states.
+- Taste Skill ([repository](https://github.com/Leonxlnx/taste-skill)): design screen-by-screen, keep one coherent system, use purposeful product UI, and verify in a real browser across widths.
 
 These repositories are design references only. No third-party UI code, assets, screenshots, fonts or brand elements were copied into this project. Review licenses separately before any reuse.
