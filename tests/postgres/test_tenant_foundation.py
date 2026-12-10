@@ -239,10 +239,10 @@ def auth_clients(setup):
     with TestClient(app,base_url=ORIGIN,headers={"Origin":ORIGIN}) as a, TestClient(app,base_url=ORIGIN,headers={"Origin":ORIGIN}) as b:
         yield a,b,key
 
-def signed_token(key,nonce,sub="alice",**overrides):
+def signed_token(key,expected_nonce,sub="alice",**overrides):
     import time,jwt
     now=int(time.time())
-    claims=dict(iss="https://synthetic.invalid",aud="tindio-career-ci",sub=sub,iat=now,exp=now+300,nonce=nonce)
+    claims=dict(iss="https://synthetic.invalid",aud="tindio-career-ci",sub=sub,iat=now,exp=now+300,nonce=expected_nonce)
     claims.update(overrides)
     return jwt.encode(claims,key,algorithm="RS256")
 
