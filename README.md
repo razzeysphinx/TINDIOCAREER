@@ -19,3 +19,6 @@ Run `.\.venv\Scripts\python.exe -m app.discovery_cli demo` and visit `http://127
 
 ## Local live discovery (opt-in)
 See [W02 live integration](docs/W02/LIVE.md) for provider terms, enable/sync commands and remaining gates. No live activation by default.
+
+## W03 local résumé intelligence
+Visit `/profile/advanced` to review synthetic résumé extraction and confirm your profile, `/match` for a manually supplied job description, and `/discover/live` for locally ranked authorized job listings. No external AI. See [W03 implementation](docs/W03/IMPLEMENTATION.md). Run `python -m scripts.w03_evaluate` for the synthetic benchmark.

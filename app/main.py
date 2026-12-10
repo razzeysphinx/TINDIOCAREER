@@ -5,6 +5,8 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .discovery_ui import discovery_html
 from .live_ui import live_html
+from . import intelligence as ai
+from .intelligence_ui import profile_html, match_html
 from . import live, discovery as discovery_engine
 from .core import connect, extract_text, skills_in, split_skills, rank, add_job, STATUSES, MAX_BYTES
 
@@ -31,7 +33,7 @@ def home(q:str=''):
         options=''.join(f'<option{" selected" if s==j["status"] else ""}>{E(s)}</option>' for s in STATUSES)
         score=f'{m["score"]}% skill overlap' if m['score'] is not None else 'No requirements entered'
         items+=f'<article><small>{E(j["company"])} · {E(j["location"] or "Location unknown")} · Manual import</small><h2>{E(j["title"])}</h2><p class="score">{score}</p><p>Matched: {E(", ".join(m["matched"]) or "None")}<br>Unconfirmed: {E(", ".join(m["gaps"]) or "None")}</p><a class="apply" href="{E(j["url"])}" target="_blank" rel="noopener noreferrer">Open original listing</a><form method="post" action="/status">{hidden()}<input type="hidden" name="id" value="{j["id"]}"><label>Application status <select name="status">{options}</select></label><button>Update status</button></form></article>'
-    return page(f'<div class="grid"><section><h2>1. Your résumé</h2><form method="post" action="/resume" enctype="multipart/form-data">{hidden()}<label>PDF, DOCX or TXT (5 MB)<input type="file" name="file" accept=".pdf,.docx,.txt" required></label><button>Extract skills for review</button></form><form method="post" action="/profile">{hidden()}<label>Confirmed skills (comma-separated)<textarea name="skills">{E(", ".join(profile))}</textarea></label><button>Save profile</button></form><small>Only confirmed skills are saved. No external AI calls.</small></section><section><h2>2. Save an opportunity</h2><form method="post" action="/jobs">{hidden()}<label>Job title<input name="title" required maxlength="200"></label><label>Company<input name="company" required maxlength="200"></label><label>Location<input name="location" maxlength="200"></label><label>Original HTTPS link<input name="url" type="url" required></label><label>Required skills (comma-separated)<input name="skills"></label><button>Save job</button></form></section></div><p><a href="/discover">Discover jobs — synthetic preview</a> · <a href="/discover/live">Live discovery</a></p><h2>Your opportunities · {len(rows)}</h2><p><small>Skill overlap is not hiring probability or eligibility. Live source access requires local policy opt-in.</small></p><form method="get"><label>Search saved jobs<input name="q" value="{E(q)}"></label><button>Search</button></form>{items or "<section>No jobs to show. Add a listing you have permission to save.</section>"}')
+    return page(f'<div class="grid"><section><h2>1. Your résumé</h2><form method="post" action="/resume" enctype="multipart/form-data">{hidden()}<label>PDF, DOCX or TXT (5 MB)<input type="file" name="file" accept=".pdf,.docx,.txt" required></label><button>Extract skills for review</button></form><form method="post" action="/profile">{hidden()}<label>Confirmed skills (comma-separated)<textarea name="skills">{E(", ".join(profile))}</textarea></label><button>Save profile</button></form><small>Only confirmed skills are saved. No external AI calls.</small></section><section><h2>2. Save an opportunity</h2><form method="post" action="/jobs">{hidden()}<label>Job title<input name="title" required maxlength="200"></label><label>Company<input name="company" required maxlength="200"></label><label>Location<input name="location" maxlength="200"></label><label>Original HTTPS link<input name="url" type="url" required></label><label>Required skills (comma-separated)<input name="skills"></label><button>Save job</button></form></section></div><p><a href="/discover">Discover jobs — synthetic preview</a> · <a href="/discover/live">Live discovery</a> · <a href="/profile/advanced">Professional profile & matching</a></p><h2>Your opportunities · {len(rows)}</h2><p><small>Skill overlap is not hiring probability or eligibility. Live source access requires local policy opt-in.</small></p><form method="get"><label>Search saved jobs<input name="q" value="{E(q)}"></label><button>Search</button></form>{items or "<section>No jobs to show. Add a listing you have permission to save.</section>"}')
 @app.post('/resume')
 async def resume(token:str=Form(...),file:UploadFile=File(...)):
     check(token)
@@ -83,3 +85,61 @@ def update_live_status(token:str=Form(...),id:int=Form(...),status:str=Form(...)
         with closing(connect(DB)) as db: live.set_status(db,id,status,notes)
     except ValueError as exc: return error(exc)
     return RedirectResponse('/discover/live',303)
+
+@app.get('/profile/advanced',response_class=HTMLResponse)
+def advanced_profile():
+    with closing(connect(DB)) as db:
+        return page(profile_html(ai.read_profile(db),E,hidden))
+
+@app.post('/profile/analyze')
+async def analyze_profile(token:str=Form(...),file:UploadFile=File(...)):
+    check(token)
+    try:
+        draft=ai.extract_profile(extract_text(file.filename or '',await file.read(MAX_BYTES+1)))
+    except Exception:
+        return error('Unable to parse this résumé. Use a supported text-based document.')
+    finally:
+        await file.close()
+    with closing(connect(DB)) as db:
+        return page(profile_html(ai.read_profile(db),E,hidden,draft))
+
+@app.post('/profile/confirm')
+def confirm_profile(token:str=Form(...),skills:str=Form(''),roles:str=Form(''),years:str=Form(''),
+                    education:str=Form(''),certifications:str=Form(''),not_held:str=Form(''),
+                    target_roles:str=Form(''),excluded:str=Form(''),minimum_salary:str=Form(''),currency:str=Form(''),
+                    skill_weight:float=Form(55),concept_weight:float=Form(35),title_weight:float=Form(10)):
+    check(token)
+    try:
+        p=ai.profile_data(skills,roles,years,education,certifications,not_held,target_roles,excluded,minimum_salary,currency,[skill_weight,concept_weight,title_weight])
+        with closing(connect(DB)) as db: ai.save_profile(db,p)
+    except ValueError as exc: return error(exc)
+    return RedirectResponse('/profile/advanced',303)
+
+@app.post('/profile/clear')
+def delete_profile(token:str=Form(...),confirm:str=Form('')):
+    check(token)
+    if confirm!='yes': raise HTTPException(400,'Explicit confirmation required')
+    with closing(connect(DB)) as db: ai.clear_profile(db)
+    return RedirectResponse('/profile/advanced',303)
+
+@app.get('/match',response_class=HTMLResponse)
+def match_view():
+    return page(match_html(E,hidden))
+
+@app.post('/match/draft')
+def draft_match(token:str=Form(...),title:str=Form(''),description:str=Form('')):
+    check(token)
+    try:
+        if len(title)>300: raise ValueError("Title too long")
+        return page(match_html(E,hidden,ai.description_draft(description),title=title))
+    except ValueError as exc: return error(exc)
+
+@app.post('/match/score')
+def score_match(token:str=Form(...),title:str=Form(...),required:str=Form(''),preferred:str=Form(''),
+                min_years:str=Form(''),certifications:str=Form(''),geo:str=Form('unknown'),reviewed:str=Form('')):
+    check(token)
+    try:
+        j=ai.job_data(title,required=required,preferred=preferred,min_years=min_years,certifications=certifications,geo=geo,requirements_reviewed=reviewed=='yes')
+        with closing(connect(DB)) as db: result=ai.match(ai.read_profile(db),j)
+        return page(match_html(E,hidden,result=result,title=title))
+    except ValueError as exc: return error(exc)

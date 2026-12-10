@@ -21,7 +21,12 @@ def extract_text(name, data):
     elif ext=='.docx':
         with zipfile.ZipFile(io.BytesIO(data)) as z:
             if sum(x.file_size for x in z.infolist())>20*1024*1024 or len(z.infolist())>500: raise ValueError('Document exceeds extraction limits.')
-        text='\n'.join(p.text for p in Document(io.BytesIO(data)).paragraphs)
+        doc=Document(io.BytesIO(data))
+        blocks=[p.text for p in doc.paragraphs]
+        for table in doc.tables:
+            for row in table.rows:
+                blocks.extend(cell.text for cell in row.cells)
+        text='\n'.join(blocks)
     else: raise ValueError('Use PDF, DOCX or TXT.')
     if not text.strip(): raise ValueError('No text extracted. Scanned documents require OCR, not yet supported.')
     return text[:100000]
