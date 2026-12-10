@@ -58,3 +58,5 @@ Configured Google sign-in candidate: [architecture and activation gates](docs/W0
 See [developer handover and deferred human-action checklist](docs/W05/DEVELOPER_HANDOVER.md). Schema preparation and configured personal source worker are explicit operator commands; no deployment or real data migration has occurred. `.env.example` lists configuration names only.
 
 Configured PostgreSQL personal-owner optional AI and notification adapters plus explicit recovered-copy migration CLI are implemented. All external effects are disabled by default. See consolidated handover before any real data transfer.
+
+Release security tools: [configured sandbox, encrypted PostgreSQL recovery and optional worker](docs/W05/RELEASE_SECURITY.md). All configured effects remain gated; no actual deployment.

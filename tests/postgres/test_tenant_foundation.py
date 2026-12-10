@@ -885,3 +885,36 @@ def test_postgres_optional_integrations_owner_budget_and_delivery(conn,migration
     assert pi.notification_tick(conn,owner,now=now,senders={"telegram":sent.append})=={"telegram":"already attempted"}
     with tenant_transaction(conn,setup[0]):
         assert conn.execute("SELECT count(*) FROM career.integration_delivery").fetchone()[0]==0
+
+
+def test_encrypted_postgres_backup_recovery(conn,migration_owner,setup,tmp_path):
+    from app import postgres_backup as pg
+    from app.migration_rehearsal import manifest
+    from psycopg.types.json import Jsonb
+    from uuid import UUID
+    from datetime import date
+    owner=migration_owner
+    with tenant_transaction(conn,owner) as r:
+        r.confirm_profile(skills="python,sql",years="3")
+        ident=r.add_manual_job("Private recovery synthetic","Example","https://example.test/recovery-pg")
+        r.update_details(ident,status="Interested",offered_salary="80000.25",salary_currency="PHP",notes="Private recovery marker")
+        r.save_snapshot("Recovery profile")
+        r.save_document("user-document","Private draft","Private text",ident)
+        conn.execute("INSERT INTO career.integration_ai_usage(user_id,day,attempts,input_tokens,output_tokens) VALUES(%s,%s,2,100,20)",(owner,date(2026,12,10)))
+    path=tmp_path/"postgres.tcbackup"; pw="synthetic PostgreSQL backup password only"
+    expected=pg.create(conn,owner,path,pw)
+    assert b"Private recovery marker" not in path.read_bytes()
+    assert manifest(pg.inspect(path,pw,owner))==expected
+    with pytest.raises(ValueError,match="authentication"): pg.inspect(path,"another invalid passphrase",owner)
+    with pytest.raises(ValueError,match="owner"): pg.inspect(path,pw,setup[0])
+    with pytest.raises(ValueError,match="not empty"): pg.restore(conn,path,pw,owner)
+    # Isolated disposable recovery: remove/re-provision only this test tenant.
+    with psycopg.connect(DSN,autocommit=True) as admin:
+        admin.execute("DELETE FROM career.accounts WHERE id=%s",(owner,))
+        admin.execute("INSERT INTO career.accounts(id) VALUES(%s)",(owner,))
+    assert pg.restore(conn,path,pw,owner)==expected
+    assert manifest(pg.capture(conn,owner))==expected
+    with tenant_transaction(conn,owner) as r:
+        assert r.detail(ident)["notes"]=="Private recovery marker"
+    with tenant_transaction(conn,setup[0]) as r:
+        assert r.get_application(ident) is None

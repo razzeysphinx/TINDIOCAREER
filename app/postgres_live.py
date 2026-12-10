@@ -65,6 +65,12 @@ def _valid(row,now):
 STATE="""SELECT owner_id,mode,enabled,revision,policy_expires,generation,suspended,
  budget_day,requests,next_allowed,next_search,reservation FROM career.live_source WHERE source=%s FOR UPDATE"""
 
+def _request_actual(path,params,configured):
+    if configured:
+        from .source_transport import bounded
+        return bounded(path,params)
+    return d.http_candidate(path,params,api_key=os.getenv("HIMALAYAS_API_KEY"))
+
 def tick(conn,*,clock=utcnow,transport=None,configured=False):
     """Exactly one request per explicit tick; no retries or automatic activation.
 
@@ -97,11 +103,11 @@ def tick(conn,*,clock=utcnow,transport=None,configured=False):
             kind="detail"; guid=row[0]; path=d.detail_path(guid); params={}
         reservation=uuid4()
         conn.execute("""UPDATE career.live_source SET budget_day=%s,requests=%s,
-          next_allowed=%s,reservation=%s,health='reserved' WHERE source=%s""",(day,used+1,now+timedelta(seconds=5),reservation,SOURCE))
+          next_allowed=%s,reservation=%s,health='reserved' WHERE source=%s""",(day,used+1,now+timedelta(seconds=60 if configured else 5),reservation,SOURCE))
     retry=None; jobs=[]
     try:
         code,retry,payload=(transport(path,params,now=lambda:now.timestamp()) if transport is not None
-            else d.http_candidate(path,params,api_key=os.getenv("HIMALAYAS_API_KEY")))
+            else _request_actual(path,params,configured))
         if code==200:
             if kind=="search": jobs=d.parse_page(payload)
             else:

@@ -22,3 +22,5 @@ production-grade live-source scheduler and detail freshness strategy at scale; a
 Configuration names: .env.example, no secret values. See detailed runbooks in docs/W05. No user action required at this development checkpoint.
 
 Latest increment: approved migration CLI dry-run by default, requires closed recovered copy and verified SHA-256 for explicit apply, refuses nonempty target and disabled integrations must stay off. AI request/delivery counters included in transfer and reconciliation. No actual import. Configured PostgreSQL AI and notification tests are synthetic. Verify latest CI before acceptance. The personal-owner implementation is not a multi-tenant billing or messaging system.
+
+Release hardening increment: see [RELEASE_SECURITY.md](RELEASE_SECURITY.md) for encrypted PostgreSQL logical backup/recovery, configured fail-closed scan/sandbox and supervised optional source worker. Actual scanner/namespace and hosted recovery tests remain operator acceptance gates. No live services enabled. Verify CI for this commit before release.

@@ -286,7 +286,10 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
                 file=fields["file"]
                 data=await file.read(MAX_BYTES+1)
                 try:
-                    text=await run_in_threadpool(parse_document,file.filename or "",data)
+                    if configured:
+                        from .strict_parser import parse_strict
+                        text=await run_in_threadpool(parse_strict,file.filename or "",data)
+                    else: text=await run_in_threadpool(parse_document,file.filename or "",data)
                     suggestions=ai.extract_profile(text)
                 except ValueError: raise HTTPException(400,"Document could not be processed")
         finally:
