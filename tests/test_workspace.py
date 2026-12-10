@@ -91,7 +91,7 @@ def test_truthful_assistant_uses_only_confirmed_facts():
     profile=ai.profile_data("python,sql","Data analyst","4",certifications="Google Data Analytics")
     docs=assistant.generate(profile,title="Reporting Analyst",company="Example",achievement="Built a monthly report",motivation="I enjoy evidence-led work")
     cover=docs["cover-letter"]
-    assert "Data analyst" in cover and "python" in cover and "4 years" in cover
+    assert "Data Analyst" in cover and "Python" in cover and "4 years" in cover
     assert "Built a monthly report" in cover and "Google Data Analytics" not in cover
     empty=assistant.generate(ai.profile_data(),title="Assistant",company="Example")
     assert "I have confirmed" not in empty and "certified" not in empty.lower()
@@ -112,10 +112,10 @@ def test_workspace_routes_and_responsive_shell(tmp_path,monkeypatch):
     assert "Opening the employer's page does not change this application status" in record.text
     rejected=c.post("/applications/update",data={"token":token,"application_id":"1","status":"Applied"})
     assert "actually submitted" in rejected.text
-    updated=c.post("/applications/update",data={"token":token,"application_id":"1","status":"Applied","confirm_applied":"yes","notes":"Applied manually"})
+    updated=c.post("/applications/update",data={"token":token,"application_id":"1","status":"Applied","confirm_applied":"yes","notes":"Applied manually"},follow_redirects=False)
     assert updated.status_code==303
     assert "Applied" in c.get("/applications?view=board").text
-    compare=c.post("/compare",data={"token":token,"ids":["1","2"]})
+    compare=c.post("/compare",data={"token":token,"ids":["1","2"]},follow_redirects=False)
     assert compare.status_code==303
     assert "Compare opportunities" in c.get("/compare?ids=1%2C2").text
     assert c.get("/settings").status_code==200
@@ -128,7 +128,7 @@ def test_assistant_routes_and_download(tmp_path,monkeypatch):
     c.post("/profile/confirm",data={"token":token,"skills":"python,sql","roles":"Data analyst","years":"3"})
     r=c.post("/assistant/generate",data={"token":token,"title":"Analyst","company":"Example","achievement":"Built a dashboard","motivation":"I like data","tone":"professional"})
     assert r.status_code==200 and "Built a dashboard" in r.text
-    r=c.post("/assistant/save",data={"token":token,"kind":"cover-letter","title":"My cover letter","content":"My editable draft"})
+    r=c.post("/assistant/save",data={"token":token,"kind":"cover-letter","title":"My cover letter","content":"My editable draft"},follow_redirects=False)
     assert r.status_code==303
     r=c.get("/assistant/download/1")
     assert r.status_code==200 and r.text=="My editable draft"
@@ -153,5 +153,5 @@ def test_live_search_filters_and_saved_search_form(tmp_path,monkeypatch):
     page=c.get("/discover/live?q=Python&geo=compatible")
     assert page.status_code==200 and job["title"] in page.text
     assert c.get("/discover/live?geo=conflict").status_code==200
-    saved=c.post("/searches/save",data={"token":token,"name":"Python PH","query":"Python","geo":"compatible","compatible_only":"yes"})
+    saved=c.post("/searches/save",data={"token":token,"name":"Python PH","query":"Python","geo":"compatible","compatible_only":"yes"},follow_redirects=False)
     assert saved.status_code==303 and "Python PH" in c.get("/discover/live").text
