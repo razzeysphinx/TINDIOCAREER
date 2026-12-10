@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from fastapi import FastAPI, Form, File, UploadFile, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from .core import connect, extract_text, skills_in, split_skills, rank, add_job, STATUSES, MAX_BYTES
+from .core import connect, extract_text, skills_in, split_skills, rank, add_job, canonical_url, STATUSES, MAX_BYTES
 from .discovery_ui import discovery_html
 from .live_ui import live_html
 from .intelligence_ui import profile_html, match_html
@@ -40,7 +40,7 @@ def manual_jobs_section(db,profile):
         match=rank(profile.get("skills",[]),split_skills(row["skills"]))
         score=f'{match["score"]}% skill overlap' if match["score"] is not None else "No requirements entered"
         options="".join(f'<option{" selected" if status==row["status"] else ""}>{E(status)}</option>' for status in STATUSES)
-        cards.append(f'<article class="job-card"><p class="eyebrow">MANUAL IMPORT · {E(row["company"])}</p><h2>{E(row["title"])}</h2><p class="score">{E(score)}</p><p>Matched: {E(", ".join(match["matched"]) or "None")} · Unconfirmed: {E(", ".join(match["gaps"]) or "None")}</p><div class="actions"><a class="pill-link" href="/jobs/{row["id"]}">Job details</a><a class="pill-link" href="{E(row["url"])}" target="_blank" rel="noopener noreferrer">Original listing</a></div><form method="post" action="/status">{hidden()}<input type="hidden" name="id" value="{row["id"]}"><label>Legacy status<select name="status">{options}</select></label><button class="small secondary">Update status</button></form></article>')
+        cards.append(f'<article class="job-card"><p class="eyebrow">MANUAL IMPORT · {E(row["company"])}</p><h2>{E(row["title"])}</h2><p class="score">{E(score)}</p><p>Matched: {E(", ".join(match["matched"]) or "None")} · Unconfirmed: {E(", ".join(match["gaps"]) or "None")}</p><div class="actions"><a class="pill-link" href="/jobs/{row["id"]}">Job details</a><a class="pill-link" href="{E(row["url"])}" target="_blank" rel="noopener noreferrer">Original listing</a></div><form method="post" action="/status">{hidden()}<input type="hidden" name="id" value="{row["id"]}"><label>Legacy status<select name="status">{options}</select></label><label class="inline-check"><input type="checkbox" name="confirm_applied" value="yes"> Confirm manual submission if moving to Applied or later</label><button class="small secondary">Update status</button></form></article>')
     if not cards: return ""
     return '<details class="panel"><summary><strong>Legacy manual imports</strong> <span class="muted">— original job records and compatibility status controls</span></summary>'+''.join(cards)+'</details>'
 
@@ -73,7 +73,10 @@ def profile(token:str=Form(...),skills:str=Form("")):
 def jobs(token:str=Form(...),title:str=Form(...),company:str=Form(...),url:str=Form(...),location:str=Form(""),skills:str=Form("")):
     check(token)
     try:
-        with closing(connect(DB)) as db: add_job(db,title,company,location,url,skills)
+        with closing(connect(DB)) as db:
+            add_job(db,title,company,location,url,skills)
+            job=db.execute("SELECT id FROM jobs WHERE url=?",(canonical_url(url),)).fetchone()
+            workspace.save_manual(db,job["id"])
     except ValueError as exc: return error(exc)
     return RedirectResponse("/saved",303)
 
@@ -87,11 +90,12 @@ def manual_job_detail(job_id:int):
         return page(manual_detail_html(job,matching,E,hidden),"discover")
 
 @app.post("/status")
-def status(token:str=Form(...),id:int=Form(...),status:str=Form(...)):
+def status(token:str=Form(...),id:int=Form(...),status:str=Form(...),confirm_applied:str=Form("")):
     check(token)
     if status not in STATUSES: raise HTTPException(400,"Invalid status")
-    with closing(connect(DB)) as db:
-        db.execute("UPDATE jobs SET status=? WHERE id=?",(status,id)); db.commit()
+    try:
+        with closing(connect(DB)) as db: workspace.update_legacy_status(db,"manual",id,status,confirm_applied=="yes")
+    except ValueError as exc: return error(exc,"applications")
     return RedirectResponse("/saved",303)
 
 @app.get("/discover",response_class=HTMLResponse)
@@ -124,10 +128,14 @@ def save_live(token:str=Form(...),guid:str=Form(...),label:str=Form(...)):
     return RedirectResponse("/saved",303)
 
 @app.post("/discover/live/status")
-def update_live_status(token:str=Form(...),id:int=Form(...),status:str=Form(...),notes:str=Form("")):
+def update_live_status(token:str=Form(...),id:int=Form(...),status:str=Form(...),notes:str=Form(""),confirm_applied:str=Form("")):
     check(token)
     try:
-        with closing(connect(DB)) as db: live.set_status(db,id,status,notes)
+        with closing(connect(DB)) as db:
+            live.setup_tracker(db)
+            row=db.execute("SELECT reference FROM discovery_tracker WHERE id=?",(id,)).fetchone()
+            if not row: raise ValueError("Saved label not found.")
+            workspace.update_legacy_status(db,"himalayas",row["reference"],status,confirm_applied=="yes",notes)
     except ValueError as exc: return error(exc,"applications")
     return RedirectResponse("/applications",303)
 
@@ -315,10 +323,14 @@ def download_document(draft_id:int):
 @app.get("/export.csv")
 def export_workspace():
     with closing(connect(DB)) as db: rows=workspace.export_rows(db)
+    def safe_cell(value):
+        if isinstance(value,str) and (value.lstrip().startswith(("=","+","-","@")) or value.startswith(("\t","\r","\n"))):
+            return "'"+value
+        return value
     stream=io.StringIO(); writer=csv.writer(stream)
     writer.writerow(["source","user_label","status","applied_date","follow_up_date","recruiter_name","recruiter_email","offered_salary","salary_currency","private_notes"])
     for row in rows:
         # For provider listings, export only the user's own label and tracker fields.
         label=row["label"] if row["source"]=="himalayas" else row["title"]
-        writer.writerow([row["source"],label,row["status"],row["applied_date"],row["follow_up_date"],row["recruiter_name"],row["recruiter_email"],row["offered_salary"],row["salary_currency"],row["notes"]])
+        writer.writerow([safe_cell(x) for x in [row["source"],label,row["status"],row["applied_date"],row["follow_up_date"],row["recruiter_name"],row["recruiter_email"],row["offered_salary"],row["salary_currency"],row["notes"]]])
     return Response(stream.getvalue(),media_type="text/csv",headers={"Content-Disposition":'attachment; filename="tindio-career-workspace.csv"',"Cache-Control":"no-store"})

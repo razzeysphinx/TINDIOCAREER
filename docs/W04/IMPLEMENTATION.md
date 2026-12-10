@@ -39,3 +39,10 @@ From PowerShell in the repository:
 3. Run tests: .\.venv\Scripts\python.exe -m pytest -q
 4. Start local server: .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 Open http://127.0.0.1:8000. Existing local database is additive; back it up before experimenting. Keep the server bound to 127.0.0.1. Use synthetic CVs and approved local provider configuration only.
+
+## W04 acceptance hardening
+- Added durable removal markers so legacy imports cannot recreate deleted workspace records; explicit re-save is supported without deleting original imports.
+- Routed legacy status controls through the unified application tracker, preserving notes and requiring confirmation for submitted statuses. Legacy records are updated as compatibility mirrors.
+- Escaped formula-like CSV cells. Follow-up date comparisons use the configured time zone.
+- Added layout overflow safeguards, keyboard focus styling, and a browser test job with synthetic data, loopback-only requests, Chromium at four viewport widths, and screenshot artifacts. Browser results must be checked before claiming success. Full manual visual and screen-reader inspection remain separate gates.
+- No external AI, email, Telegram, production services or real personal data enabled.

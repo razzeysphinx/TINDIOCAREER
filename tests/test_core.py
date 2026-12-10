@@ -33,5 +33,6 @@ def test_flow(tmp_path,monkeypatch):
     c.post('/jobs',data={'token':t,'title':'<script>','company':'Example','url':'https://example.com/1','skills':'python,sql'})
     r=c.get('/'); assert '50% skill overlap' in r.text and '&lt;script&gt;' in r.text and '<script>' not in r.text
     assert 'Saved' in r.text
-    c.post('/status',data={'token':t,'id':1,'status':'Applied'})
+    assert 'actually submitted' in c.post('/status',data={'token':t,'id':1,'status':'Applied'}).text
+    c.post('/status',data={'token':t,'id':1,'status':'Applied','confirm_applied':'yes'})
     assert '<option selected>Applied</option>' in c.get('/').text

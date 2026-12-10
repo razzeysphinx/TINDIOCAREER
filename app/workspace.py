@@ -1,6 +1,7 @@
 """W04 single-user workspace with source-aware retention boundaries."""
 import json, math, re, time
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from . import discovery, live
 
 WORKSPACE_STATUSES=("Discovered","Saved","Interested","Preparing application","Applied","Under review","Interview scheduled","Assessment","Final interview","Offer received","Accepted","Rejected","Withdrawn","Archived")
@@ -41,12 +42,15 @@ def setup(db):
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, query TEXT NOT NULL DEFAULT '', geo TEXT NOT NULL DEFAULT 'any',
       employment TEXT NOT NULL DEFAULT '', compatible_only INTEGER NOT NULL DEFAULT 0,
       min_salary REAL, currency TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS removed_opportunities (
+      source TEXT NOT NULL, reference TEXT NOT NULL, PRIMARY KEY(source,reference));
     CREATE TABLE IF NOT EXISTS workspace_settings (
       id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, updated INTEGER NOT NULL);
     """)
     with db:
         if _has_table(db,"jobs"):
             for row in db.execute("SELECT id,title,company,status FROM jobs").fetchall():
+                if db.execute("SELECT 1 FROM removed_opportunities WHERE source=? AND reference=?",("manual",str(row["id"]))).fetchone(): continue
                 label=(row["title"]+" — "+row["company"]).strip(" —")[:200]
                 db.execute("INSERT OR IGNORE INTO saved_opportunities(source,reference,label,created) VALUES('manual',?,?,?)",(str(row["id"]),label,int(time.time())))
                 saved=db.execute("SELECT id FROM saved_opportunities WHERE source='manual' AND reference=?",(str(row["id"]),)).fetchone()
@@ -54,6 +58,7 @@ def setup(db):
                 _ensure_application(db,saved["id"],status,created=int(time.time()))
         if _has_table(db,"discovery_tracker"):
             for row in db.execute("SELECT reference,label,status,notes,created FROM discovery_tracker").fetchall():
+                if db.execute("SELECT 1 FROM removed_opportunities WHERE source=? AND reference=?",("himalayas",row["reference"])).fetchone(): continue
                 db.execute("INSERT OR IGNORE INTO saved_opportunities(source,reference,label,created) VALUES('himalayas',?,?,?)",(row["reference"],row["label"],row["created"]))
                 saved=db.execute("SELECT id FROM saved_opportunities WHERE source='himalayas' AND reference=?",(row["reference"],)).fetchone()
                 status=row["status"] if row["status"] in WORKSPACE_STATUSES else "Saved"
@@ -66,6 +71,7 @@ def save_manual(db,job_id):
     if not row: raise ValueError("That manually imported job no longer exists.")
     label=(row["title"]+" — "+row["company"]).strip(" —")[:200]
     with db:
+        db.execute("DELETE FROM removed_opportunities WHERE source='manual' AND reference=?",(str(job_id),))
         db.execute("INSERT OR IGNORE INTO saved_opportunities(source,reference,label,created) VALUES('manual',?,?,?)",(str(job_id),label,int(time.time())))
         saved=db.execute("SELECT id FROM saved_opportunities WHERE source='manual' AND reference=?",(str(job_id),)).fetchone()
         _ensure_application(db,saved["id"])
@@ -80,6 +86,7 @@ def save_live(db,guid,label,*,now=time.time):
         raise discovery.PolicyDenied("This listing is no longer available in the fresh live catalog.")
     reference=live.ref(guid)
     with db:
+        db.execute("DELETE FROM removed_opportunities WHERE source='himalayas' AND reference=?",(reference,))
         db.execute("INSERT OR IGNORE INTO saved_opportunities(source,reference,label,created) VALUES('himalayas',?,?,?)",(reference,label,int(now())))
         saved=db.execute("SELECT id FROM saved_opportunities WHERE source='himalayas' AND reference=?",(reference,)).fetchone()
         _ensure_application(db,saved["id"])
@@ -162,7 +169,7 @@ def update_application(db,application_id,*,status,confirm_applied=False,applied_
     old=row["status"]
     if status in POST_APPLICATION and old not in POST_APPLICATION and not confirm_applied:
         raise ValueError("Confirm that you actually submitted the application before moving it to Applied or a later stage.")
-    if status in POST_APPLICATION and old not in POST_APPLICATION and not applied_date: applied_date=date.today().isoformat()
+    if status in POST_APPLICATION and old not in POST_APPLICATION and not applied_date: applied_date=local_today(get_settings(db)).isoformat()
     t=int(time.time())
     with db:
         db.execute("""UPDATE applications SET status=?,applied_date=?,follow_up_date=?,recruiter_name=?,recruiter_email=?,
@@ -171,13 +178,30 @@ def update_application(db,application_id,*,status,confirm_applied=False,applied_
         if old!=status:
             db.execute("INSERT INTO application_events(application_id,old_status,new_status,detail,created) VALUES(?,?,?,?,?)",
                        (application_id,old,status,notes.strip()[:1000],t))
+        saved=db.execute("SELECT source,reference FROM saved_opportunities WHERE id=?",(row["saved_id"],)).fetchone()
+        if saved["source"]=="manual":
+            db.execute("UPDATE jobs SET status=? WHERE id=?",(status,int(saved["reference"])))
+        elif _has_table(db,"discovery_tracker"):
+            db.execute("UPDATE discovery_tracker SET status=?,notes=? WHERE reference=?",(status,notes,saved["reference"]))
     return get_application(db,application_id)
+
+def update_legacy_status(db,source,reference,status,confirm_applied=False,notes=None):
+    setup(db)
+    record=db.execute("SELECT a.* FROM applications a JOIN saved_opportunities s ON a.saved_id=s.id WHERE s.source=? AND s.reference=?",(source,str(reference))).fetchone()
+    if not record: raise ValueError("Save this opportunity again before updating its status.")
+    return update_application(db,record["id"],status=status,confirm_applied=confirm_applied,
+        applied_date=record["applied_date"] or "",follow_up_date=record["follow_up_date"] or "",
+        recruiter_name=record["recruiter_name"],recruiter_email=record["recruiter_email"],
+        offered_salary=str(record["offered_salary"]) if record["offered_salary"] is not None else "",
+        salary_currency=record["salary_currency"],notes=record["notes"] if notes is None else notes)
 
 def remove_saved(db,saved_id):
     setup(db)
-    if not db.execute("SELECT 1 FROM saved_opportunities WHERE id=?",(saved_id,)).fetchone(): raise ValueError("Saved opportunity not found.")
+    saved=db.execute("SELECT source,reference FROM saved_opportunities WHERE id=?",(saved_id,)).fetchone()
+    if not saved: raise ValueError("Saved opportunity not found.")
     app=db.execute("SELECT id FROM applications WHERE saved_id=?",(saved_id,)).fetchone()
     with db:
+        db.execute("INSERT OR IGNORE INTO removed_opportunities(source,reference) VALUES(?,?)",(saved["source"],saved["reference"]))
         if app: db.execute("DELETE FROM document_drafts WHERE application_id=?",(app["id"],))
         db.execute("DELETE FROM saved_opportunities WHERE id=?",(saved_id,))
 
@@ -227,9 +251,12 @@ def update_settings(db,*,country,work_mode,employment_types,timezone,reminders_e
     setup(db)
     with db: db.execute("UPDATE workspace_settings SET payload=?,updated=? WHERE id=1",(json.dumps(payload),int(time.time())))
 
+def local_today(settings):
+    return datetime.now(ZoneInfo(settings["timezone"])).date()
+
 def due_reminders(db,*,today=None):
     if not get_settings(db)["reminders_enabled"]: return []
-    today=today or date.today(); end=today.toordinal()+3
+    today=today or local_today(get_settings(db)); end=today.toordinal()+3
     return [x for x in items(db) if x["follow_up_date"] and date.fromisoformat(x["follow_up_date"]).toordinal()<=end and x["status"] not in ("Archived","Accepted","Rejected","Withdrawn")]
 
 def dashboard(db):

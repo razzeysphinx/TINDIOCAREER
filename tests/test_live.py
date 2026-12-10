@@ -86,5 +86,6 @@ def test_live_ui_exact_link_and_manual_status(tmp_path,monkeypatch):
     assert c.post("/discover/live/save",data={"token":"wrong","guid":item["guid"],"label":"My role"}).status_code==403
     c.post("/discover/live/save",data={"token":main.TOKEN,"guid":item["guid"],"label":"My role"})
     assert "My role" in c.get("/discover/live").text and '<option selected>Saved</option>' in c.get("/discover/live").text
-    c.post("/discover/live/status",data={"token":main.TOKEN,"id":1,"status":"Applied","notes":"My note"})
+    assert "actually submitted" in c.post("/discover/live/status",data={"token":main.TOKEN,"id":1,"status":"Applied","notes":"My note"}).text
+    c.post("/discover/live/status",data={"token":main.TOKEN,"id":1,"status":"Applied","notes":"My note","confirm_applied":"yes"})
     assert '<option selected>Applied</option>' in c.get("/discover/live").text

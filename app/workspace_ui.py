@@ -141,7 +141,8 @@ def settings_html(settings,E,hidden):
 <section class="panel"><h2>Data controls</h2><p>Export user-owned saved labels, application notes and status fields. Provider listing details and links are excluded.</p><div class="actions"><a class="button secondary" href="/export.csv">Export workspace CSV</a><a class="pill-link" href="/profile/advanced">Manage or delete professional profile</a></div></section>"""
 
 def notifications_html(reminders,settings,E):
-    cards=[]; today=__import__("datetime").date.today().isoformat()
+    from .workspace import local_today
+    cards=[]; today=local_today(settings).isoformat()
     for x in reminders:
         label="Overdue" if x["follow_up_date"]<today else "Due soon"
         cards.append(f'<article class="job-card"><div class="toolbar">{_status(E,x["status"])}<span class="badge warn">{label}</span></div>{_job_title(E,x)}<p>Follow-up date: <strong>{E(x["follow_up_date"])}</strong></p><a class="pill-link" href="/applications/{x["application_id"]}">Open application</a></article>')
