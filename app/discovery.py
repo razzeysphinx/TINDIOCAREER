@@ -214,7 +214,7 @@ def _state(db,mode=MODE):
 
 def _update(db, mode=MODE, **values):
     # Only internal constant column names supplied by callers.
-    db.execute("UPDATE discovery_state SET "+",".join(k+"=?" for k in values)+" WHERE source=? AND mode=?",(*values.values(),SOURCE,MODE))
+    db.execute("UPDATE discovery_state SET "+",".join(k+"=?" for k in values)+" WHERE source=? AND mode=?",(*values.values(),SOURCE,mode))
 
 @contextmanager
 def _lease(db, now, mode=MODE):
