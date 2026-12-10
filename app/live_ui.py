@@ -55,6 +55,11 @@ def live_html(db,E,hidden,compatible_only=False,q="",geo="any",employment="",min
     emp_options="".join(f'<option value="{v}"{" selected" if v==employment else ""}>{label}</option>' for v,label in (("","Any employment type"),("Full Time","Full-time"),("Part Time","Part-time"),("Contract","Contract"),("Freelance","Freelance")))
     sort_options="".join(f'<option value="{v}"{" selected" if v==sort else ""}>{label}</option>' for v,label in (("match","Best relevance"),("newest","Recently updated")))
     no_results='<div class="empty"><h2>No matching live opportunities</h2><p>Try widening the filters, clearing the salary minimum, or synchronizing the approved source.</p></div>'
+    legacy=[]
+    for row in live.tracking(db):
+        options="".join(f'<option{" selected" if status==row["status"] else ""}>{E(status)}</option>' for status in STATUSES)
+        legacy.append(f'<div class="list-row"><div><strong>{E(row["label"])}</strong><br><small>W02 saved label · {E(row["created"])}</small></div><form method="post" action="/discover/live/status">{hidden()}<input type="hidden" name="id" value="{row["id"]}"><label>Legacy status<select name="status">{options}</select></label><label>Notes<textarea name="notes" maxlength="4000">{E(row["notes"])}</textarea></label><button class="small secondary">Update legacy status</button></form></div>')
+    legacy_html='<section class="panel"><h2>Earlier W02 saved labels</h2><p class="muted">These legacy entries remain available for compatibility. The unified W04 tracker is the main application workspace.</p>'+("".join(legacy) or '<p class="muted">No earlier saved labels.</p>')+'</section>'
     return f"""
 {_head("DISCOVER","Find your next opportunity","Search fresh listings, review why they match and open the original application page.",'<a class="button secondary" href="/saved">Saved opportunities</a>')}
 <div class="notice">{E(message)} <span class="muted">Source status: {E(state["health"])}</span></div>
@@ -75,8 +80,10 @@ def live_html(db,E,hidden,compatible_only=False,q="",geo="any",employment="",min
 <input type="hidden" name="query" value="{E(q)}"><input type="hidden" name="geo" value="{E(geo)}"><input type="hidden" name="employment" value="{E(employment)}"><input type="hidden" name="min_salary" value="{E(min_salary)}"><input type="hidden" name="currency" value="{E(currency)}">
 <label class="inline-check"><input type="checkbox" name="compatible_only" value="yes"{" checked" if compatible_only else ""}> Keep Philippines-compatible filter</label><div><button>Save search</button></div></form>
 <h2>Saved searches</h2>{"".join(search_cards) or '<p class="muted">No saved searches yet.</p>'}</section>
+{legacy_html}
 <p class="muted">The current provider supplies title, company, categories and structured restrictions, not a full job description. Categories are not treated as required skills. Philippine geography compatibility is not proof of work authorization. Salary filters include only explicitly disclosed monthly ranges in the selected currency.</p>
 <p><a href="/">Dashboard</a> · <a href="/profile/advanced">Edit professional profile</a> · <a href="/assistant">Application assistant</a></p>"""
 
 from .discovery_ui import _date as _date
 from .workspace_ui import _head as _head
+from .core import STATUSES
