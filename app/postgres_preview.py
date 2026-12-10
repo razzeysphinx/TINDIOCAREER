@@ -10,6 +10,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 from .core import canonical_url
 from .workspace import WORKSPACE_STATUSES, POST_APPLICATION
+from .postgres_workspace import WorkspaceRepository
 
 @contextmanager
 def tenant_transaction(conn,user_id):
@@ -20,7 +21,7 @@ def tenant_transaction(conn,user_id):
         conn.execute("SELECT set_config('career.user_id',%s,true)",(str(uid),))
         yield TenantRepository(conn,uid)
 
-class TenantRepository:
+class TenantRepository(WorkspaceRepository):
     def __init__(self,conn,user_id):
         self.conn=conn
         self.user_id=user_id
@@ -42,6 +43,7 @@ class TenantRepository:
         job_id=self.conn.execute("""INSERT INTO career.manual_jobs(user_id,id,title,company,location,url,skills)
             VALUES(%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(user_id,url) DO UPDATE SET url=excluded.url RETURNING id""",
             (self.user_id,uuid4(),title,company,location,url,skills)).fetchone()[0]
+        self.conn.execute("DELETE FROM career.removed_opportunities WHERE user_id=%s AND source='manual' AND reference=%s",(self.user_id,str(job_id)))
         saved_id=self.conn.execute("""INSERT INTO career.saved_opportunities(user_id,id,source,manual_job_id,label)
             VALUES(%s,%s,'manual',%s,%s) ON CONFLICT(user_id,manual_job_id) DO UPDATE SET manual_job_id=excluded.manual_job_id RETURNING id""",
             (self.user_id,uuid4(),job_id,(title+" — "+company)[:200])).fetchone()[0]
@@ -80,6 +82,7 @@ class TenantRepository:
 
     def delete_application(self,app_id):
         # Remove saved opportunity and dependent records together, never another tenant's.
-        row=self.conn.execute("SELECT saved_id FROM career.applications WHERE user_id=%s AND id=%s FOR UPDATE",(self.user_id,app_id)).fetchone()
+        row=self.conn.execute("""SELECT a.saved_id,s.source,s.manual_job_id,s.provider_ref FROM career.applications a JOIN career.saved_opportunities s ON s.user_id=a.user_id AND s.id=a.saved_id WHERE a.user_id=%s AND a.id=%s FOR UPDATE OF a,s""",(self.user_id,app_id)).fetchone()
         if not row: raise LookupError("Application not found.")
+        self.conn.execute("INSERT INTO career.removed_opportunities(user_id,source,reference) VALUES(%s,%s,%s) ON CONFLICT DO NOTHING",(self.user_id,row[1],str(row[2]) if row[1]=="manual" else row[3]))
         self.conn.execute("DELETE FROM career.saved_opportunities WHERE user_id=%s AND id=%s",(self.user_id,row[0]))

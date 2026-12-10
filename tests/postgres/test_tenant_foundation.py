@@ -340,3 +340,77 @@ def test_authenticated_web_routes_reject_cross_account_access(auth_clients,conn,
     assert a.post(path,json={"status":"Applied"},headers={"x-csrf-token":ca}).status_code==400
     assert a.post(path,json=body,headers={"x-csrf-token":ca}).status_code==200
     assert a.get(path).json()["notes"]=="modified"
+
+
+def test_workspace_profile_versions_and_isolation(auth_clients):
+    a,b,key=auth_clients
+    ca={"x-csrf-token":login(a,key).json()["csrf"]}
+    cb={"x-csrf-token":login(b,key,"bob").json()["csrf"]}
+    assert a.put("/workspace/profile",json={"skills":"sql,python"},headers=ca).status_code==200
+    assert a.put("/workspace/profile",json={"skills":"sql","user_id":"forged"},headers=ca).status_code==422
+    v=a.post("/workspace/snapshots",json={"name":"Analytics"},headers=ca).json()["id"]
+    assert b.get(f"/workspace/snapshots/{v}").status_code==404
+    assert b.post(f"/workspace/snapshots/{v}/restore?confirm=true",headers=cb).status_code==404
+    assert a.put("/workspace/profile",json={"skills":"excel"},headers=ca).status_code==200
+    assert a.post(f"/workspace/snapshots/{v}/restore?confirm=true",headers=ca).status_code==200
+    assert a.get("/workspace/profile").json()["profile"]["skills"]==["python","sql"]
+    assert a.delete("/workspace/profile",headers=ca).status_code==400
+    assert a.delete("/workspace/profile?confirm=true",headers=ca).status_code==200
+    assert a.get("/workspace/snapshots").json()==[]
+    assert a.get("/workspace/profile").json()["profile"] is None
+    assert b.get("/workspace/profile").json()["profile"] is not None
+
+def test_workspace_application_document_flow(auth_clients):
+    a,b,key=auth_clients
+    ca={"x-csrf-token":login(a,key).json()["csrf"]}; cb={"x-csrf-token":login(b,key,"bob").json()["csrf"]}
+    job={"title":"Postgres synthetic workspace","company":"Example","url":"https://example.test/workspace-new","skills":"sql"}
+    ident=a.post("/workspace/jobs",json=job,headers=ca).json()["id"]
+    assert a.post("/workspace/jobs",json=job,headers=ca).json()["id"]==ident
+    path=f"/workspace/applications/{ident}"
+    assert b.get(path).status_code==404
+    assert a.put(path,json={"status":"Applied"},headers=ca).status_code==400
+    body={"status":"Applied","confirm_applied":True,"applied_date":"2026-12-10","follow_up_date":"2026-12-11","offered_salary":"80000.25","salary_currency":"PHP","notes":"Synthetic note"}
+    assert a.put(path,json=body,headers=ca).status_code==200
+    assert b.put(path,json=body,headers=cb).status_code==404
+    assert a.get(path).json()["notes"]=="Synthetic note"
+    assert len(a.get(path+"/history").json())==2
+    document={"application_id":ident,"kind":"user-document","title":"Notes","content":"Synthetic private text"}
+    doc=a.post("/workspace/documents",json=document,headers=ca).json()["id"]
+    assert b.post("/workspace/documents",json=document,headers=cb).status_code==404
+    d=f"/workspace/documents/{doc}"
+    assert b.get(d).status_code==404
+    assert b.put(d,json={"title":"Other","content":"No"},headers=cb).status_code==404
+    assert a.put(d,json={"title":"Edited","content":"New text"},headers=ca).status_code==200
+    assert a.get(d).json()["content"]=="New text"
+    assert a.delete(path+"?confirm=true",headers=ca).status_code==200
+    assert a.get(d).status_code==404
+    assert a.get(path).status_code==404
+    assert next(x for x in a.get("/workspace/jobs").json() if x["url"]==job["url"])["removed"]
+    assert a.post("/workspace/jobs",json=job,headers=ca).json()["id"]!=ident
+    assert not next(x for x in a.get("/workspace/jobs").json() if x["url"]==job["url"])["removed"]
+
+def test_workspace_preferences_searches_reminders_and_compare(auth_clients):
+    from app.workspace import DEFAULT_SETTINGS
+    a,b,key=auth_clients
+    ca={"x-csrf-token":login(a,key).json()["csrf"]}; cb={"x-csrf-token":login(b,key,"bob").json()["csrf"]}
+    prefs={**DEFAULT_SETTINGS,"reminders_enabled":True,"timezone":"Asia/Manila"}
+    assert a.put("/workspace/settings",json=prefs,headers=ca).status_code==200
+    assert b.get("/workspace/settings").json()["reminders_enabled"] is False
+    search={"name":"Synthetic filter","query":"analyst","min_salary":"0","currency":"PHP","sort_order":"newest","use_preferences":True}
+    sid=a.post("/workspace/searches",json=search,headers=ca).json()["id"]
+    assert b.delete(f"/workspace/searches/{sid}",headers=cb).status_code==404
+    row=next(x for x in a.get("/workspace/searches").json() if x["id"]==sid)
+    assert float(row["min_salary"])==0 and row["sort_order"]=="newest" and row["use_preferences"]
+    assert a.post("/workspace/searches",json={**search,"min_salary":"1.234"},headers=ca).status_code==400
+    assert a.delete(f"/workspace/searches/{sid}",headers=ca).status_code==200
+    ids=[]
+    for i in range(2):
+        ids.append(a.post("/workspace/jobs",json={"title":f"Compare {i}","company":"Example","url":f"https://example.test/compare-pg-{i}"},headers=ca).json()["id"])
+    assert a.put(f"/workspace/applications/{ids[0]}",json={"status":"Interested","follow_up_date":"2000-01-01"},headers=ca).status_code==200
+    assert any(x["id"]==ids[0] for x in a.get("/workspace/reminders").json())
+    assert not b.get("/workspace/reminders").json()
+    assert len(a.post("/workspace/compare",json={"ids":ids},headers=ca).json())==2
+    assert b.post("/workspace/compare",json={"ids":ids},headers=cb).status_code==404
+    assert a.get("/workspace/dashboard").json()["total"]>=2
+    assert a.post("/workspace/jobs",json={"title":"No CSRF","company":"Example","url":"https://example.test/no-csrf"}).status_code==403
+    assert a.put("/workspace/settings",json=prefs,headers={**ca,"Origin":"https://evil.invalid"}).status_code==403

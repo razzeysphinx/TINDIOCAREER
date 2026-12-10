@@ -114,4 +114,6 @@ def make_test_app(public_key):
                 except LookupError: raise HTTPException(404,"Application not found")
                 except ValueError: raise HTTPException(400,"Invalid application update")
         return {"updated":True}
+    from .postgres_test_routes import mount_workspace
+    mount_workspace(app,AUTH_DSN,APP_DSN,auth,current)
     return app

@@ -22,3 +22,6 @@ See [MIGRATION_REHEARSAL.md](MIGRATION_REHEARSAL.md). The recovered-copy importe
 
 ## Authentication foundation
 See [AUTH_FOUNDATION.md](AUTH_FOUNDATION.md). Synthetic signed identity verification, session and endpoint authorization harness added. No real OIDC provider or production login flow; app.main unchanged.
+
+## Workspace repository extension
+See [POSTGRES_WORKSPACE.md](POSTGRES_WORKSPACE.md) for expanded workspace operations and authenticated synthetic route coverage. Existing HTML app and source engine are still SQLite; no production cutover.
