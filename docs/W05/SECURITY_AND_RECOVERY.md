@@ -30,3 +30,5 @@ Cryptography AESGCM: https://cryptography.io/en/stable/hazmat/primitives/aead/
 
 ## Verification and regression correction
 Initial commit 55ab159: 76 tests passed, including encrypted synthetic restore; Chromium failed on same-origin POST. The previous no-referrer policy caused a browser form Origin mismatch. Use same-origin referrer policy (no external referrer), continue rejecting null/cross-origin origins, and enforce loopback peer checks. Added parser process concurrency limit (two per app process), authentication throttling test and WAL backup recovery test. Check the new CI run before sign-off. The browser failure must not be counted as passed.
+
+Previous correction verified on 51f5b86: 79 tests and Chromium job successful, run 48558764312. See POSTGRES_FOUNDATION.md for the isolated PostgreSQL foundation; no actual migration, auth provider or production deployment.
