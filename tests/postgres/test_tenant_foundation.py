@@ -135,7 +135,7 @@ def migration_owner(setup):
 @pytest.fixture
 def recovered_db(tmp_path):
     from contextlib import closing
-    from app import core, intelligence, workspace, live, backup
+    from app import core, intelligence, workspace, live, backup, optional_ai, notification_delivery
     source=tmp_path/"source.sqlite3"
     encrypted=tmp_path/"synthetic.tcbackup"
     recovered=tmp_path/"recovered.sqlite3"
@@ -158,6 +158,9 @@ def recovered_db(tmp_path):
         db.commit()
         workspace.setup(db)
         live.enable(db,accepted=True)
+        optional_ai.setup(db); notification_delivery.setup(db)
+        db.execute("INSERT INTO integration_ai_usage(day,attempts,input_tokens,output_tokens) VALUES('2026-12-10',2,100,20)")
+        db.execute("INSERT INTO integration_delivery(channel,period,created,state) VALUES('telegram','daily:2026-12-10',1800000000,'uncertain')")
         db.execute("UPDATE discovery_state SET requests=7,suspended=1 WHERE mode='live'")
         db.execute("INSERT INTO discovery_jobs(source,mode,guid,payload,expires,updated,checked) VALUES('himalayas','live','https://example.test/provider-secret','{}',2000000000,1800000000,1800000000)")
         db.commit()
@@ -176,7 +179,7 @@ def test_rehearsal_full_content_and_no_source_mutation(conn,migration_owner,reco
     assert {k:v["count"] for k,v in result.items()}=={
         "profiles":1,"profile_snapshots":1,"manual_jobs":2,"saved_opportunities":2,
         "applications":2,"application_events":3,"document_drafts":2,"saved_searches":1,
-        "workspace_settings":1,"removed_opportunities":1}
+        "workspace_settings":1,"removed_opportunities":1,"integration_ai_usage":1,"integration_delivery":1}
     assert before==[sha256(p.read_bytes()).hexdigest() for p in (source,recovered)]
     with tenant_transaction(conn,migration_owner):
         assert conn.execute("SELECT offered_salary,notes,applied_date::text FROM career.applications WHERE status='Applied'").fetchone()==(__import__("decimal").Decimal("80000.25"),"Synthetic note","2026-12-01")
@@ -184,6 +187,8 @@ def test_rehearsal_full_content_and_no_source_mutation(conn,migration_owner,reco
         assert conn.execute("SELECT count(*) FROM career.document_drafts WHERE application_id IS NULL").fetchone()[0]==1
         assert conn.execute("SELECT min_salary,sort_order,use_preferences FROM career.saved_searches").fetchone()==(0,"newest",True)
         assert conn.execute("SELECT to_regclass('career.discovery_jobs')").fetchone()[0] is None
+        assert conn.execute("SELECT attempts,input_tokens,output_tokens FROM career.integration_ai_usage WHERE user_id=%s",(migration_owner,)).fetchone()==(2,100,20)
+        assert conn.execute("SELECT state FROM career.integration_delivery WHERE user_id=%s",(migration_owner,)).fetchone()[0]=="uncertain"
     with pytest.raises(ValueError,match="not empty"):
         m.rehearse(conn,recovered,migration_owner)
     assert conn.execute("SELECT count(*) FROM career.applications").fetchone()[0]==0
@@ -839,3 +844,44 @@ def test_private_workspace_export_and_account_delete(conn,migration_owner,setup)
         assert not admin.execute("SELECT 1 FROM career.accounts WHERE id=%s",(migration_owner,)).fetchone()
         assert not admin.execute("SELECT 1 FROM career.document_drafts WHERE user_id=%s",(migration_owner,)).fetchone()
         assert admin.execute("SELECT count(*) FROM career.accounts WHERE id IN (%s,%s)",setup).fetchone()[0]==2
+
+
+def test_postgres_optional_integrations_owner_budget_and_delivery(conn,migration_owner,setup,monkeypatch):
+    from app import postgres_integrations as pi
+    from app.workspace import DEFAULT_SETTINGS
+    from app.integration_http import IntegrationError
+    from datetime import datetime,timezone
+    owner=migration_owner
+    with tenant_transaction(conn,owner) as r:
+        r.confirm_profile(skills="python,sql")
+        ident=r.add_manual_job("Private PG role","Example","https://example.test/pg-notify")
+        r.update_details(ident,status="Interested",follow_up_date="2026-12-10")
+        r.save_settings({**DEFAULT_SETTINGS,"reminders_enabled":True,"summary_frequency":"daily"})
+    monkeypatch.setenv("CAREER_INTEGRATION_OWNER",str(owner))
+    monkeypatch.setenv("CAREER_ENABLE_OPENAI","yes")
+    monkeypatch.setenv("CAREER_OPENAI_API_KEY","synthetic-key")
+    monkeypatch.setenv("CAREER_OPENAI_MODEL","synthetic-model")
+    monkeypatch.setenv("CAREER_AI_DAILY_REQUESTS","1")
+    calls=[]
+    def fake(url,**kwargs):
+        calls.append(url)
+        return {"status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Synthetic draft"}]}],"usage":{"input_tokens":100,"output_tokens":20}}
+    fields=dict(title="Analyst",company="Example",consent=True,request=fake,now=lambda:1800000000)
+    with pytest.raises(IntegrationError,match="owner"): pi.generate_ai(conn,setup[0],**fields)
+    with pytest.raises(IntegrationError): pi.generate_ai(conn,owner,**{**fields,"consent":False})
+    assert pi.generate_ai(conn,owner,**fields)=={"cover-letter":"Synthetic draft"}
+    with pytest.raises(IntegrationError,match="budget"): pi.generate_ai(conn,owner,**fields)
+    assert len(calls)==1
+    with tenant_transaction(conn,owner):
+        assert conn.execute("SELECT attempts,input_tokens,output_tokens FROM career.integration_ai_usage").fetchone()==(1,100,20)
+    with tenant_transaction(conn,setup[0]):
+        assert conn.execute("SELECT count(*) FROM career.integration_ai_usage").fetchone()[0]==0
+    monkeypatch.setenv("CAREER_ENABLE_NOTIFICATIONS","yes")
+    monkeypatch.setenv("CAREER_NOTIFICATION_CHANNELS","telegram")
+    now=datetime(2026,12,10,2,tzinfo=timezone.utc)
+    sent=[]
+    assert pi.notification_tick(conn,owner,now=now,senders={"telegram":sent.append})=={"telegram":"sent"}
+    assert "1 follow-up" in sent[0] and "Private PG role" not in sent[0]
+    assert pi.notification_tick(conn,owner,now=now,senders={"telegram":sent.append})=={"telegram":"already attempted"}
+    with tenant_transaction(conn,setup[0]):
+        assert conn.execute("SELECT count(*) FROM career.integration_delivery").fetchone()[0]==0

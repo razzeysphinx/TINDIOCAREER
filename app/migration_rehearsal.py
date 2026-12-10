@@ -31,11 +31,13 @@ COLUMNS={
     "saved_searches":("id","name","query","geo","employment","compatible_only","min_salary","currency","use_preferences","sort_order","created_at"),
     "workspace_settings":("payload","updated_at"),
     "removed_opportunities":("source","reference"),
+    "integration_ai_usage":("day","attempts","input_tokens","output_tokens"),
+    "integration_delivery":("channel","period","created_at","state"),
 }
 REQUIRED={"profile","profile_details","profile_snapshots","jobs","saved_opportunities","applications",
           "application_events","document_drafts","saved_searches","workspace_settings","removed_opportunities",
           "live_policy","discovery_state","discovery_jobs","discovery_cache","discovery_runs"}
-OPTIONAL={"discovery_tracker","sqlite_sequence","integration_ai_usage","integration_delivery"} # operational counters remain in original recovery; do not enable integrations after cutover until reconciled
+OPTIONAL={"discovery_tracker","sqlite_sequence","integration_ai_usage","integration_delivery"}
 MAX_DB=64*1024*1024
 
 def _rows(db,table):
@@ -112,6 +114,8 @@ def prepare_recovered(source,owner):
             raise ValueError("Provider cache must be empty in recovery")
         rows={t:_rows(db,t) for t in REQUIRED if t not in ("discovery_jobs","discovery_cache")}
         tracker=_rows(db,"discovery_tracker") if "discovery_tracker" in tables else []
+        for table in ("integration_ai_usage","integration_delivery"):
+            rows[table]=_rows(db,table) if table in tables else []
     out={t:[] for t in COLUMNS}
     base=_singleton(rows["profile"]); details=_singleton(rows["profile_details"])
     if details and not base: raise ValueError("Profile details without base profile")
@@ -180,6 +184,10 @@ def prepare_recovered(source,owner):
     settings=_singleton(rows["workspace_settings"])
     if settings:
         out["workspace_settings"].append((_object(settings["payload"]),_timestamp(settings["updated"])))
+    for r in rows["integration_ai_usage"]:
+        out["integration_ai_usage"].append((_day(r["day"]),r["attempts"],r["input_tokens"],r["output_tokens"]))
+    for r in rows["integration_delivery"]:
+        out["integration_delivery"].append((r["channel"],r["period"],_timestamp(r["created"]),r["state"]))
     return out
 
 def _json_default(value):
@@ -204,8 +212,11 @@ def rehearse(conn,source,owner):
     """Only the CI test role and disposable loopback endpoint are permitted."""
     if conn.info.dbname!="career_test" or conn.info.host!="127.0.0.1" or conn.info.user!="career_app" or conn.info.port!=5432:
         raise ValueError("Refusing non-disposable PostgreSQL target")
+    return transfer_prepared(conn,owner,prepare_recovered(source,owner))
+
+def transfer_prepared(conn,owner,rows):
+    """Shared atomic import. Call only after explicit target/owner/recovery approval."""
     owner=UUID(str(owner))
-    rows=prepare_recovered(source,owner)
     expected=manifest(rows)
     with tenant_transaction(conn,owner):
         conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",(str(owner),))

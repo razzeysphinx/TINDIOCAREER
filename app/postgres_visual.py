@@ -126,7 +126,11 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             d=r.document(ident)
             return f'<h1>{E(d["title"])}</h1>'+panel("Edit document",form(token,"edit_document",field("Title","title",d["title"])+area("Content","content",d["content"]),"Save document",ident))+f'<p><a href="/ui/download/{E(ident)}">Download text</a></p>'+panel("Delete document",form(token,"delete_document",check("Confirm deletion","confirm"),"Delete document",ident))
         docs="".join(panel(x["title"],link("assistant","Edit document",x["id"])) for x in r.documents())
-        return '<h1>Application assistant</h1><p>Local templates only; no external AI or automated sending.</p>'+panel("Generate a draft",form(token,"generate",field("Job title","title")+field("Company","company")+area("Your real achievement","achievement")+area("Your motivation","motivation")+select("Document type","kind",KINDS[:-1],"cover-letter"),"Generate draft"))+panel("Save text document",form(token,"document",field("Title","title")+area("Content","content"),"Save text"))+docs
+        from . import optional_ai,postgres_integrations
+        external=""
+        if configured and optional_ai.enabled() and postgres_integrations.owner_allowed(r.user_id):
+            external=panel("Optional external AI",'<p>Provider charges may apply. Send only your own manually entered details and confirmed profile. Do not paste provider listings. Review every statement; no application is sent.</p>'+form(token,"generate_ai",field("Job title","title")+field("Company","company")+area("Your real achievement","achievement")+area("Your motivation","motivation")+select("Document type","kind",KINDS[:-1],"cover-letter")+check("I consent to sending this draft context to OpenAI","consent"),"Generate AI draft"))
+        return '<h1>Application assistant</h1><p>Local templates are the default; no automated sending.</p>'+external+panel("Generate a draft",form(token,"generate",field("Job title","title")+field("Company","company")+area("Your real achievement","achievement")+area("Your motivation","motivation")+select("Document type","kind",KINDS[:-1],"cover-letter"),"Generate draft"))+panel("Save text document",form(token,"document",field("Title","title")+area("Content","content"),"Save text"))+docs
     if page=="notifications":
         rows=r.reminders()
         return '<h1>Follow-up reminders</h1>'+("".join(panel(x["label"],f'<p>{E(x["follow_up_date"])} · {E(x["status"])}</p>'+link("applications","Manage",x["id"])) for x in rows) or '<p>No reminders due. Enable reminders in Settings.</p>')
@@ -192,6 +196,19 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
             if val("confirm")!="yes": raise HTTPException(400,"Confirmation required")
         def ident(): return UUID(val("id"))
         target="dashboard"
+        if action=="generate_ai":
+            from . import optional_ai,postgres_integrations
+            if not configured or not optional_ai.enabled(): raise HTTPException(403,"External AI disabled")
+            with repo(request,val("csrf")) as (r,csrf): owner=r.user_id
+            try:
+                with closing(psycopg.connect(app_dsn,autocommit=True)) as conn:
+                    drafts=postgres_integrations.generate_ai(conn,owner,title=val("title"),company=val("company"),achievement=val("achievement"),motivation=val("motivation"),kind=val("kind"),consent=val("consent")=="yes")
+            except ValueError as exc: raise HTTPException(400,"External draft request denied or unavailable")
+            # Verify current session again before displaying the response.
+            with repo(request,val("csrf")) as (r,csrf):
+                if r.user_id!=owner: raise HTTPException(403,"Session changed")
+                kind,text=next(iter(drafts.items()))
+                return render("<h1>Review AI-generated draft</h1><p>AI output may be inaccurate. Confirm every claim before saving.</p>"+panel("Edit before saving",form(csrf,"document",field("Title","title",kind)+f'<input type="hidden" name="kind" value="{E(kind)}">'+area("Content","content",text),"Save text")),"assistant",csrf)
         with repo(request,val("csrf")) as (r,csrf):
             if action=="job":
                 for k,limit in (("title",200),("company",200),("url",4096),("location",300),("skills",3000)): clean_text(val(k),limit)
