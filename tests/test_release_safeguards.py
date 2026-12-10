@@ -30,3 +30,16 @@ def test_bounded_source_transport_secret_and_deadline(monkeypatch):
     assert st.bounded("/jobs/api/search",{"country":"PH"},run=fake)==(200,None,{"jobs":[]})
     def timeout(*a,**kw): raise subprocess.TimeoutExpired("test",20)
     with pytest.raises(Deferred): st.bounded("/jobs/api/search",{},run=timeout)
+
+
+def test_internal_sql_identifier_and_manual_url_guards(tmp_path):
+    from app import discovery as d,core
+    db=core.connect(tmp_path/"audit.sqlite3")
+    try:
+        d.setup(db)
+        with pytest.raises(ValueError,match="state fields"):
+            d._update(db,**{"health='changed' WHERE 1=1 --": "x"})
+        assert core.canonical_url("https://EXAMPLE.test/job?ref=exact#part")=="https://example.test/job?ref=exact"
+        for bad in ("https://example.test\\@other.test/job","https://example.test/\x00job","https://example.test:65536/job","https://example.test:0/job","https://@example.test/job"):
+            with pytest.raises(ValueError): core.canonical_url(bad)
+    finally: db.close()

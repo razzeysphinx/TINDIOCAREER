@@ -213,7 +213,10 @@ def _state(db,mode=MODE):
     return db.execute("SELECT * FROM discovery_state WHERE source=? AND mode=?",(SOURCE,mode)).fetchone()
 
 def _update(db, mode=MODE, **values):
-    # Only internal constant column names supplied by callers.
+    # Column names are internal, but enforce the allowed set at the boundary.
+    allowed={"suspended","next_allowed","last_request","utc_day","requests","failures","health","lease_until","lease_id"}
+    if not values or not set(values)<=allowed:
+        raise ValueError("Invalid discovery state fields")
     db.execute("UPDATE discovery_state SET "+",".join(k+"=?" for k in values)+" WHERE source=? AND mode=?",(*values.values(),SOURCE,mode))
 
 @contextmanager
@@ -335,7 +338,9 @@ def sync_search(db,transport,query="",pages=1,*,source=SOURCE,mode=MODE,now=time
                 _,body=_request(db,lease,transport,"/jobs/api/search",{"q":query.strip(),"country":"PH","sort":"recent","page":page},now,sleep,mode=mode)
                 try: records=parse_page(body)
                 except BadPayload:
-                    with _transaction(db): _update(db,mode,health="invalid schema",next_allowed=int(now())+300)
+                    with _transaction(db):
+                        _assert_active(db,lease,int(now()),mode)
+                        _update(db,mode,health="invalid schema",next_allowed=int(now())+300)
                     raise
                 read+=1; count+=len(records)
                 require_policy(source,mode,db,now)

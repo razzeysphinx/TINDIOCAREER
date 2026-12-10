@@ -33,8 +33,9 @@ def field(label,name,value="",typ="text"):
 def area(label,name,value=""):
     return f'<label>{E(label)}<textarea name="{E(name)}">{E(value)}</textarea></label>'
 
-def select(label,name,options,value=""):
-    opts="".join(f'<option value="{E(x)}"'+(" selected" if x==value else "")+f'>{E(x)}</option>' for x in options)
+def select(label,name,options,value="",*,labels=None):
+    labels=labels or {}
+    opts="".join(f'<option value="{E(x)}"'+(" selected" if x==value else "")+f'>{E(labels.get(x,x))}</option>' for x in options)
     return f'<label>{E(label)}<select name="{E(name)}">{opts}</select></label>'
 
 def check(label,name,checked=False):
@@ -96,7 +97,9 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         provenance={str(row[0]):row[1] for row in r.conn.execute("SELECT manual_job_id,source FROM career.manual_import_provenance WHERE user_id=%s",(r.user_id,))}
         results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"],semantic=ranker=="learned")+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"} · {E(provenance.get(str(x["id"]),"manual"))} import; verify current availability.</p>'+disclosure("Manage imported record",form(token,"delete_import",check("Confirm permanent deletion of imported job and linked tracker records","confirm"),"Delete import",x["id"]),danger=True)) for x in rows)
         catalog=[] if configured else pgd.ranked(r,q,geo,employment,minimum or None,currency,sort,ranker=ranker)
-        filters=f'<form method="get" action="/ui/discover" class="discovery-filters"><div class="form-grid">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}{select("Ranking method","ranker",("rules","learned"),ranker)}</div><div class="inline-actions"><button>Filter catalog</button><a href="/ui/discover">Reset filters</a></div><p class="meta">Geography, employment and salary constraints apply to Himalayas results. Employer snapshots and manual imports use keyword search only.</p></form>'
+        advanced='<div class="form-grid">'+select("Geography","geo",("any","compatible","conflict","unknown"),geo,labels={"any":"Any location","compatible":"Compatible with Philippines","conflict":"Known location conflict","unknown":"Unconfirmed eligibility"})+select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment,labels={"":"Any employment type"})+field("Minimum monthly salary","minimum",minimum)+field("Currency","currency",currency)+select("Sort","sort",("match","newest"),sort,labels={"match":"Best match","newest":"Newest first"})+select("Ranking method","ranker",("rules","learned"),ranker,labels={"rules":"Evidence-based (default)","learned":"Experimental hybrid"})+"</div>"
+        active_filters=geo!="any" or bool(employment or minimum) or currency!="PHP" or sort!="match" or ranker!="rules"
+        filters=f'<form method="get" action="/ui/discover" class="discovery-filters">{field("Keyword","q",q)}'+disclosure("Advanced filters",advanced,opened=active_filters)+'<div class="inline-actions"><button>Filter catalog</button><a href="/ui/discover">Reset filters</a></div><p class="meta">Geography, employment and salary constraints apply to Himalayas results. Employer snapshots and manual imports use keyword search only.</p></form>'
         if ranker=="learned": filters+='<p>Experimental learned ranking blends 20% local semantic similarity with the evidence score. Not independently validated. Required skills and eligibility still need review.</p>'
         fixture_cards=[]
         for j in catalog:

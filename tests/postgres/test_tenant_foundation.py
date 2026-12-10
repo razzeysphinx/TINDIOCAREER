@@ -551,6 +551,10 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
                     if name=="discover":
                         assert page.locator(".discovery-tools details:not([open])").count()==3
                         assert page.get_by_role("button",name="Filter catalog").is_visible()
+                        assert page.locator(".discovery-filters details:not([open])").count()==1
+                        page.locator(".discovery-filters summary").click()
+                        assert page.get_by_label("Ranking method").is_visible()
+                        page.locator(".discovery-filters summary").click()
                     if name in ("dashboard","discover","profile","settings"):
                         page.screenshot(path=str(out/f"{width}-{name}.png"),full_page=True)
             browser.close()
@@ -817,6 +821,8 @@ def test_configured_google_oidc_flow_and_no_test_callback(setup,conn):
         assert calls==[]
         result=client.get("/auth/google/callback",params={"code":"synthetic-code","state":challenge["state"][0]})
         assert result.status_code==303 and result.headers["location"]=="/ui/dashboard"
+        assert any("__Host-tc-form=" in h and "samesite=lax" in h.lower() for h in result.headers.get_list("set-cookie"))
+        assert client.get("/healthz").json()=={"status":"ok"}
         assert calls==[g.TOKEN,g.JWKS]
         assert client.get("/ui/dashboard").status_code==200
         assert "Sign out" in client.get("/ui/dashboard").text

@@ -60,6 +60,8 @@ def create_backup(source,destination,password):
     if not source.is_file(): raise ValueError("Source must be an existing SQLite database.")
     if Path(destination).exists(): raise FileExistsError("Destination already exists.")
     with closing(sqlite3.connect(source.as_uri()+"?mode=ro",uri=True,timeout=5)) as src, closing(sqlite3.connect(":memory:")) as copy:
+        src.execute("PRAGMA trusted_schema=OFF")
+        copy.execute("PRAGMA trusted_schema=OFF")
         if src.execute("PRAGMA page_count").fetchone()[0]*src.execute("PRAGMA page_size").fetchone()[0]>MAX_DB:
             raise ValueError("Database exceeds local backup size limit.")
         _validate(src)
@@ -85,6 +87,7 @@ def restore_backup(source,destination,password):
     except InvalidTag as exc: raise ValueError("Backup authentication failed.") from exc
     with closing(sqlite3.connect(":memory:")) as copy:
         copy.deserialize(raw)
+        copy.execute("PRAGMA trusted_schema=OFF")
         _validate(copy)
         tables=_tables(copy)
         if "live_policy" in tables and copy.execute("SELECT 1 FROM live_policy WHERE enabled!=0").fetchone():

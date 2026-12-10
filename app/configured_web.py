@@ -152,7 +152,9 @@ def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json,source_enab
         except Denied: raise HTTPException(401,"Login denied")
         r=RedirectResponse("/ui/dashboard",303)
         r.set_cookie(SESSION,raw,max_age=ABSOLUTE_SECONDS,secure=True,httponly=True,samesite="lax",path="/")
-        r.set_cookie(FORM,csrf,max_age=ABSOLUTE_SECONDS,secure=True,httponly=True,samesite="strict",path="/")
+        # Lax permits the initial top-level navigation after Google's callback.
+        # Exact Origin + per-session CSRF token still protect every mutation.
+        r.set_cookie(FORM,csrf,max_age=ABSOLUTE_SECONDS,secure=True,httponly=True,samesite="lax",path="/")
         r.delete_cookie(LOGIN,secure=True,httponly=True,samesite="lax",path="/")
         return r
 
@@ -176,7 +178,7 @@ def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json,source_enab
         await run_in_threadpool(revoke)
         r=RedirectResponse("/login",303)
         r.delete_cookie(SESSION,secure=True,httponly=True,samesite="lax",path="/")
-        r.delete_cookie(FORM,secure=True,httponly=True,samesite="strict",path="/")
+        r.delete_cookie(FORM,secure=True,httponly=True,samesite="lax",path="/")
         return r
     @app.post("/auth/delete-account")
     async def delete_account(request:Request):
@@ -204,7 +206,7 @@ def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json,source_enab
         await run_in_threadpool(remove)
         r=RedirectResponse("/login",303)
         r.delete_cookie(SESSION,secure=True,httponly=True,samesite="lax",path="/")
-        r.delete_cookie(FORM,secure=True,httponly=True,samesite="strict",path="/")
+        r.delete_cookie(FORM,secure=True,httponly=True,samesite="lax",path="/")
         return r
 
     mount_visual(app,auth_dsn,app_dsn,auth,current,configured=True,source_enabled=source_enabled)

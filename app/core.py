@@ -38,8 +38,11 @@ def split_skills(text):
     return sorted({s.strip().lower()[:80] for s in text.split(',') if s.strip()})[:100]
 
 def canonical_url(value):
-    u=urlsplit(value.strip())
-    if u.scheme!='https' or not u.hostname or u.username or u.password or any(c.isspace() for c in value): raise ValueError('Use a valid HTTPS job link.')
+    if not isinstance(value,str) or not 1<=len(value)<=4096 or any(c.isspace() or ord(c)<32 or ord(c)==127 or c=="\\" for c in value):
+        raise ValueError('Use a valid HTTPS job link.')
+    u=urlsplit(value)
+    if u.scheme!='https' or not u.hostname or u.username is not None or u.password is not None or u.port==0:
+        raise ValueError('Use a valid HTTPS job link.')
     return urlunsplit(('https',u.netloc.lower(),u.path or '/',u.query,''))
 
 def rank(profile, required):
