@@ -1,4 +1,5 @@
 """One authorized anonymous API request, no persistence of real listings or secrets."""
+# Initial attempt stopped before transport due to namespace bug; this is the first network attempt.
 import sqlite3
 from app import discovery as d, live
 db=sqlite3.connect(":memory:")
