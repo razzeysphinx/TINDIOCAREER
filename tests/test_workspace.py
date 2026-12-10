@@ -33,6 +33,9 @@ def test_migrate_manual_jobs_and_legacy_w02_tracker(dbctx):
     assert live_item["title"]=="My saved remote role" and not live_item["available"]
     assert live_item["status"]=="Applied" and live_item["notes"]=="User note"
     assert "guid" not in [x[1] for x in db.execute("PRAGMA table_info(saved_opportunities)")]
+    workspace.setup(db)
+    assert db.execute("SELECT count(*) FROM saved_opportunities").fetchone()[0]==2
+    assert db.execute("SELECT count(*) FROM applications").fetchone()[0]==2
 
 def test_live_save_uses_hash_and_user_owned_label(dbctx):
     db,clock=dbctx

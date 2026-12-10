@@ -20,7 +20,7 @@ Tables added: saved_opportunities, applications, application_events, document_dr
 ## Honest limitations / incomplete W04 acceptance
 - The writing helper is deterministic and local, not an LLM-powered AI assistant. It uses only confirmed skills, roles, experience and user-entered text; it does not generate interview packs, ATS résumé rewrites or job-specific qualification analysis beyond W03.
 - Notifications are local follow-up reminders only. No email/Telegram sending, saved-search alerts, daily/weekly digest scheduler, notification deduplication or immediate high-match alerts.
-- Quiet hours and digest frequency are stored preferences for future delivery; they do not currently schedule or suppress any outbound notifications.
+- Quiet hours, time zone and digest frequency are stored preferences for future delivery; they do not currently schedule, localize or suppress notifications.
 - Country/work-mode/employment preferences are stored. The current Himalayas adapter is still Philippines-scoped; preferences are not yet a cross-source filtering engine.
 - No multiple résumé versions, attachments, duplicate application detection, analytics suite, account login, tenant isolation or cloud sync.
 - The current provider returns title/company/categories and structured fields, not full job descriptions. No missing description or requirement is invented.
@@ -30,7 +30,7 @@ Tables added: saved_opportunities, applications, application_events, document_dr
 - No real CV should be uploaded until W05 privacy/security gates pass.
 
 ## Verification
-W04 tests are added in tests/test_workspace.py. GitHub Actions must pass on the latest commit before this workstream increment is called validated. The existing W02/W03 tests remain in the suite. No live network request is made by W04 tests; Himalayas is represented by the existing deterministic fixture transport. Record the exact latest workflow URL and result here after CI finishes.
+W04 tests are in tests/test_workspace.py. Verified on commit cedb17dfedd3624060fac86486c5e6cac1be20e4: GitHub Actions run 48551517513 completed successfully with 61 passed, 1 dependency deprecation warning, 0 failures, in 2.19 seconds. The existing W02/W03 tests remain in the suite. No live network request is made by W04 tests; Himalayas is represented by deterministic fixture transport. This verifies application routes and logic, not real-browser rendering or accessibility.
 
 ## Local run
 From PowerShell in the repository:

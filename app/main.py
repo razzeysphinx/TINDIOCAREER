@@ -42,7 +42,7 @@ def manual_jobs_section(db,profile):
         options="".join(f'<option{" selected" if status==row["status"] else ""}>{E(status)}</option>' for status in STATUSES)
         cards.append(f'<article class="job-card"><p class="eyebrow">MANUAL IMPORT · {E(row["company"])}</p><h2>{E(row["title"])}</h2><p class="score">{E(score)}</p><p>Matched: {E(", ".join(match["matched"]) or "None")} · Unconfirmed: {E(", ".join(match["gaps"]) or "None")}</p><div class="actions"><a class="pill-link" href="/jobs/{row["id"]}">Job details</a><a class="pill-link" href="{E(row["url"])}" target="_blank" rel="noopener noreferrer">Original listing</a></div><form method="post" action="/status">{hidden()}<input type="hidden" name="id" value="{row["id"]}"><label>Legacy status<select name="status">{options}</select></label><button class="small secondary">Update status</button></form></article>')
     if not cards: return ""
-    return '<section class="panel"><p class="eyebrow">MANUALLY IMPORTED</p><h2>Manual job imports</h2>'+''.join(cards)+'</section>'
+    return '<details class="panel"><summary><strong>Legacy manual imports</strong> <span class="muted">— original job records and compatibility status controls</span></summary>'+''.join(cards)+'</details>'
 
 @app.get("/",response_class=HTMLResponse)
 def home():
