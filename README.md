@@ -27,3 +27,6 @@ Visit `/profile/advanced` to review synthetic résumé extraction and confirm yo
 See docs/W04/IMPLEMENTATION.md. The local preview now includes a responsive workspace shell, job filters and saved searches, saved opportunities, comparison, list/Kanban application tracking, application history, a local template writing assistant, in-app follow-up reminders, preferences and CSV export. This is not yet a complete production or AI-enabled release. Use synthetic CVs only and keep the server loopback-only.
 
 W04 application implementation: 4d59d2c949880b13aeaacd90b8de53d4d61a9e08. Final CI: 61 passed, 1 dependency warning; see docs/W04/IMPLEMENTATION.md for the workflow link, verified scope and remaining limitations.
+
+## W05 local safeguards
+See [security and recovery runbook](docs/W05/SECURITY_AND_RECOVERY.md). For protected synthetic preview use `python -m scripts.local_protected`. Backup/restore tooling uses `python -m scripts.backup_local`. No public hosting, real CVs or PostgreSQL migration authorized yet.

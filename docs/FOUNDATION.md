@@ -51,3 +51,6 @@ See [W03 implementation and gates](W03/IMPLEMENTATION.md). Local concept matchin
 
 ## W04 complete user application increment
 See W04/IMPLEMENTATION.md for implementation details and remaining acceptance gates. Core local UI and workspace functions implemented; no real browser audit, multi-user auth, production DB migration, outbound notifications or external AI. W04 is an implementation increment, not a production-complete sign-off. Keep local and loopback-only; synthetic CVs only until W05.
+
+## W05 initial safeguards
+See [security and recovery](W05/SECURITY_AND_RECOVERY.md). Local protected preview, bounded parser subprocess and encrypted recovery tooling added. Production auth, database migration, real operator recovery and full isolation remain blocked; do not deploy or upload real CVs.

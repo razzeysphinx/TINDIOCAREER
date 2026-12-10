@@ -9,3 +9,8 @@ uploads/
 
 # Synthetic local browser QA artifacts
 browser-artifacts/
+
+# Local encrypted backups and recovery files
+*.tcbackup
+backups/
+recovery/

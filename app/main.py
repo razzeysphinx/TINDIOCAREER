@@ -1,4 +1,4 @@
-import os, secrets, html, csv, io, re
+import os, secrets, html, csv, io, re, asyncio
 from contextlib import closing
 from urllib.parse import urlencode
 from fastapi import FastAPI, Form, File, UploadFile, HTTPException
@@ -10,10 +10,13 @@ from .live_ui import live_html
 from .intelligence_ui import profile_html, match_html, versions_html
 from .workspace_ui import dashboard_html, saved_html, applications_html, application_detail_html, compare_html, settings_html, notifications_html, assistant_html, manual_detail_html, draft_editor_html, attachment_html
 from .shell import render_page
+from .security import LocalSecurity
+from .parser import parse_document
 from . import intelligence as ai, live, discovery as discovery_engine, workspace, assistant
 
 app=FastAPI(title="Tindio Career — local preview",docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
+app.add_middleware(LocalSecurity)
 DB=os.getenv("CAREER_DB","career.local.sqlite3")
 TOKEN=secrets.token_urlsafe(32)
 E=lambda value:html.escape(str(value),quote=True)
@@ -56,7 +59,7 @@ def home():
 @app.post("/resume")
 async def resume(token:str=Form(...),file:UploadFile=File(...)):
     check(token)
-    try: found=skills_in(extract_text(file.filename or "",await file.read(MAX_BYTES+1)))
+    try: found=skills_in(await asyncio.to_thread(parse_document,file.filename or "",await file.read(MAX_BYTES+1)))
     except Exception: return error("Unable to parse this file. Use a supported, valid text-based document within the size limits.","profile")
     finally: await file.close()
     return page(f'<h1>Review suggested skills</h1><p>Check and edit the extracted terms before saving. No résumé file or text is retained.</p><form method="post" action="/profile">{hidden()}<label>Confirmed skills<textarea name="skills">{E(", ".join(found))}</textarea></label><button>Confirm and save</button></form><a class="pill-link" href="/profile/advanced">Open full profile</a>',"profile")
@@ -162,7 +165,7 @@ def advanced_profile():
 @app.post("/profile/analyze")
 async def analyze_profile(token:str=Form(...),file:UploadFile=File(...)):
     check(token)
-    try: draft=ai.extract_profile(extract_text(file.filename or "",await file.read(MAX_BYTES+1)))
+    try: draft=ai.extract_profile(await asyncio.to_thread(parse_document,file.filename or "",await file.read(MAX_BYTES+1)))
     except Exception: return error("Unable to parse this résumé. Use a supported text-based document.","profile")
     finally: await file.close()
     with closing(connect(DB)) as db:
