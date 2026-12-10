@@ -448,3 +448,49 @@ def test_visual_workspace_forms_and_account_boundaries(auth_clients):
     assert b.get("/ui/download/"+doc).status_code==404
     assert post(a,ca,"delete_document",id=doc,confirm="yes").status_code==303
     assert a.get("/ui/download/"+doc).status_code==404
+
+
+def test_postgres_visual_chromium(auth_clients,tmp_path):
+    """Real Chromium rendering/forms via an isolated ASGI bridge, not a TLS server."""
+    from pathlib import Path
+    from fastapi.testclient import TestClient
+    from playwright.sync_api import sync_playwright
+    from app.auth_test_web import ORIGIN,SESSION
+    a,b,key=auth_clients
+    login(a,key)
+    with TestClient(a.app,base_url=ORIGIN) as bridge, sync_playwright() as pw:
+        browser=pw.chromium.launch()
+        context=browser.new_context(viewport={"width":1440,"height":900})
+        context.add_cookies([{"name":name,"value":a.cookies.get(name),"url":ORIGIN,"secure":True,"httpOnly":True,"sameSite":"Strict"}
+                             for name in (SESSION,"__Host-tc-form")])
+        page=context.new_page()
+        def forward(route):
+            request=route.request
+            if not request.url.startswith(ORIGIN+"/"):
+                route.abort()
+                return
+            headers={k:v for k,v in request.all_headers().items() if k not in ("content-length","host")}
+            response=bridge.request(request.method,request.url,headers=headers,content=request.post_data_buffer,follow_redirects=False)
+            route.fulfill(status=response.status_code,headers={k:v for k,v in response.headers.items() if k not in ("content-length","content-encoding","transfer-encoding")},body=response.content)
+        page.route("**/*",forward)
+        page.goto(ORIGIN+"/ui/discover")
+        job=page.locator('form').filter(has=page.get_by_role("button",name="Save job",exact=True))
+        job.locator('[name=title]').fill("Chromium PG synthetic")
+        job.locator('[name=company]').fill("Example")
+        job.locator('[name=url]').fill("https://example.test/chromium-pg")
+        job.locator('[name=skills]').fill("sql")
+        job.get_by_role("button").click()
+        assert page.get_by_role("heading",name="Chromium PG synthetic").is_visible()
+        out=Path("postgres-browser-artifacts"); out.mkdir(exist_ok=True)
+        for width in (390,768,1024,1440):
+            page.set_viewport_size({"width":width,"height":900})
+            for name in ("dashboard","discover","saved","applications","profile","assistant","notifications","settings"):
+                response=page.goto(ORIGIN+"/ui/"+name)
+                assert response and response.status==200,(width,name)
+                assert page.locator("main").count()==1
+                dims=page.evaluate("({scroll:document.documentElement.scrollWidth,width:innerWidth})")
+                assert dims["scroll"]<=dims["width"]+1,(width,name,dims)
+                if name in ("dashboard","discover","profile","settings"):
+                    page.screenshot(path=str(out/f"{width}-{name}.png"),full_page=True)
+        browser.close()
+    print("PostgreSQL visual Chromium: 8 pages at 4 widths, manual import form via ASGI bridge.")

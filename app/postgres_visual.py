@@ -12,7 +12,7 @@ from .postgres_preview import tenant_transaction
 from .shell import render_page,NAV
 from .workspace import WORKSPACE_STATUSES,DEFAULT_SETTINGS
 from . import intelligence as ai,assistant
-from .postgres_workspace import validate_profile
+from .postgres_workspace import validate_profile,clean_text
 
 E=lambda v:html.escape(str(v if v is not None else ""),quote=True)
 NAV_UI=tuple((key,"/ui/"+key,label,icon) for key,_,label,icon in NAV)
@@ -150,6 +150,7 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
         target="dashboard"
         with repo(request,val("csrf")) as (r,csrf):
             if action=="job":
+                for k,limit in (("title",200),("company",200),("url",4096),("location",300),("skills",3000)): clean_text(val(k),limit)
                 r.add_manual_job(val("title"),val("company"),val("url"),val("location"),val("skills")); target="discover"
             elif action=="profile":
                 fields={k:val(k) for k in FIELDS}
@@ -173,9 +174,9 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
             elif action=="generate":
                 if val("kind") not in KINDS[:-1]: raise ValueError("Invalid kind")
                 text=assistant.generate(profile_of(r),title=val("title"),company=val("company"),achievement=val("achievement"),motivation=val("motivation"))[val("kind")]
-                return render("<h1>Review generated draft</h1>"+panel("Edit before saving",form(csrf,"document",field("Title","title",val("kind"))+area("Content","content",text),"Save text")),"assistant")
+                return render("<h1>Review generated draft</h1>"+panel("Edit before saving",form(csrf,"document",field("Title","title",val("kind"))+f'<input type="hidden" name="kind" value="{E(val("kind"))}">'+area("Content","content",text),"Save text")),"assistant")
             elif action=="document":
-                doc=r.save_document("user-document",val("title"),val("content")); target="assistant?id="+str(doc)
+                doc=r.save_document(val("kind") or "user-document",val("title"),val("content")); target="assistant?id="+str(doc)
             elif action=="edit_document": r.update_document(ident(),val("title"),val("content")); target="assistant?id="+str(ident())
             elif action=="delete_document": confirmed(); r.delete_document(ident()); target="assistant"
             elif action=="settings":
