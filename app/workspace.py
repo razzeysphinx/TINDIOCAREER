@@ -72,6 +72,7 @@ def save_manual(db,job_id):
     return db.execute("SELECT id FROM applications WHERE saved_id=?",(saved["id"],)).fetchone()["id"]
 
 def save_live(db,guid,label,*,now=time.time):
+    setup(db)
     discovery.detail_path(guid)
     label=label.strip()
     if not label or len(label)>200: raise ValueError("Enter your own short tracking label.")
@@ -175,7 +176,10 @@ def update_application(db,application_id,*,status,confirm_applied=False,applied_
 def remove_saved(db,saved_id):
     setup(db)
     if not db.execute("SELECT 1 FROM saved_opportunities WHERE id=?",(saved_id,)).fetchone(): raise ValueError("Saved opportunity not found.")
-    with db: db.execute("DELETE FROM saved_opportunities WHERE id=?",(saved_id,))
+    app=db.execute("SELECT id FROM applications WHERE saved_id=?",(saved_id,)).fetchone()
+    with db:
+        if app: db.execute("DELETE FROM document_drafts WHERE application_id=?",(app["id"],))
+        db.execute("DELETE FROM saved_opportunities WHERE id=?",(saved_id,))
 
 def save_search(db,*,name,query="",geo="any",employment="",compatible_only=False,min_salary="",currency=""):
     setup(db); name=name.strip()
