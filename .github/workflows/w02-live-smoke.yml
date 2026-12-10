@@ -1,8 +1,6 @@
-name: W02 one-time live schema smoke
+name: W02 manual live schema smoke
 on:
-  push:
-    paths:
-      - 'scripts/w02_live_smoke.py'
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:

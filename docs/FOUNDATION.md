@@ -41,3 +41,6 @@ Research and design baseline committed under [W01](W01/): [competitor scan](W01/
 
 ## W02 implementation increment
 See [W02 implementation and remaining activation gates](W02/IMPLEMENTATION.md). Synthetic discovery engine and policy guard implemented. Real collection remains disabled; scheduler, policy registry, live integration, production storage and remaining W01 gates still open.
+
+## W02 live integration verification
+Local opt-in Himalayas integration implemented. CI: 32 tests passed; one anonymous API smoke returned and normalized 20 real records in memory. See [W02 live instructions and limits](W02/LIVE.md). No persistent live catalog, scheduler installation, public hosting, or paid services. W02 production gates remain open.
