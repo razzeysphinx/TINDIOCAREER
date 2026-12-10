@@ -715,3 +715,32 @@ def test_live_candidate_policy_suspension_retry(live_catalog,setup):
     assert live.tick(live_catalog,clock=clock,transport=lambda *a,**k:(403,None,None))=="suspended"
     live.configure(live_catalog,setup[0],accepted=True,clock=clock)
     assert live.tick(live_catalog,clock=clock,transport=lambda *a,**k:pytest.fail("unexpected request"))=="denied"
+
+
+def test_verified_tracker_lifecycle(live_catalog,conn,setup,auth_clients):
+    from app import postgres_live as live,discovery as d
+    from datetime import datetime,timezone,timedelta
+    a,b,key=auth_clients
+    ca=login(a,key).json()["csrf"]; cb=login(b,key,"bob").json()["csrf"]
+    now=datetime.now(timezone.utc); clock=lambda:now
+    live.configure(live_catalog,setup[0],accepted=True,clock=clock)
+    assert live.tick(live_catalog,clock=clock,transport=d.demo_transport)=="search partial"
+    now+=timedelta(seconds=6)
+    assert live.tick(live_catalog,clock=clock,transport=d.demo_transport)=="detail checked"
+    ref=live_catalog.execute("SELECT ref FROM career.live_confirmed").fetchone()[0]
+    assert "Save verified opportunity" in a.get("/ui/discover").text
+    data={"action":"save_verified","ref":ref,"label":"My detail-checked rehearsal"}
+    assert b.post("/ui/action",data={**data,"csrf":cb},follow_redirects=False).status_code==404
+    assert a.post("/ui/action",data={**data,"csrf":cb},follow_redirects=False).status_code==403
+    assert a.post("/ui/action",data={**data,"csrf":ca},follow_redirects=False).status_code==303
+    assert a.post("/ui/action",data={**data,"csrf":ca,"label":"Duplicate"},follow_redirects=False).status_code==303
+    with tenant_transaction(conn,setup[0]) as r:
+        matches=[x for x in r.items() if x["label"]==data["label"]]
+        assert len(matches)==1
+        ident=matches[0]["id"]
+        assert r.detail(ident)["apply_url"] is None
+        assert len(r.history(ident))==1
+    live.configure(live_catalog,setup[0],enabled=False)
+    assert a.post("/ui/action",data={**data,"csrf":ca},follow_redirects=False).status_code==404
+    assert data["label"] in a.get("/ui/saved").text
+    assert data["label"] not in b.get("/ui/saved").text

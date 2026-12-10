@@ -92,7 +92,7 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             m=j["match"]
             relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
             source=(f'<p>Source: <a href="{E(j["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a></p><a href="{E(j["apply_url"])}" target="_blank" rel="noopener noreferrer">Apply manually (original link)</a>' if j["mode"]=="local-personal" else '<p>Synthetic detail-confirmation rehearsal. No external Apply link.</p>')
-            live_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} · {E(m["tier"])}</p><p>Checked: {E(j["checked"])} UTC</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p>'+source))
+            live_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} · {E(m["tier"])}</p><p>Checked: {E(j["checked"])} UTC</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p>'+source+form(token,"save_verified",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save verified opportunity")))
         fixture_section+=panel("Detail-verified source catalog","".join(live_cards) or "<p>No fresh detail-verified listings. Live source is disabled by default.</p>")
         return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
     if page=="saved":
@@ -108,6 +108,8 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         fields+=area("Private notes","notes",x["notes"])+check("Confirm actual manual submission","confirm_applied")
         events="".join(f'<p>{E(e["new_status"])} · {E(e["created_at"])} · {E(e["detail"])}</p>' for e in r.history(ident))
         original=f'<a href="{E(x["apply_url"])}" target="_blank" rel="noopener noreferrer">Open original listing manually</a>' if x["apply_url"] else '<p>Provider listing unavailable.</p>'
+        if x["source_url"]:
+            original+=f'<p>Source: <a href="{E(x["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a> · Last checked: {E(x["source_checked"])} UTC. Verify availability on the original page.</p>'
         return f'<h1>{E(x["label"])}</h1>'+original+panel("Application details",form(token,"application",fields,"Save application details",ident))+panel("Status history",events)+panel("Remove opportunity",form(token,"delete_application",check("Confirm permanent removal of application and linked documents","confirm"),"Delete opportunity",ident))
     if page=="profile":
         p=profile_of(r)
@@ -179,6 +181,8 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
                 r.add_manual_job(val("title"),val("company"),val("url"),val("location"),val("skills")); target="discover"
             elif action=="save_fixture":
                 pgd.save_fixture(r,val("ref"),val("label")); target="saved"
+            elif action=="save_verified":
+                pgl.save_verified(r,val("ref"),val("label")); target="saved"
             elif action=="profile":
                 fields={k:val(k) for k in FIELDS}
                 fields["weights"]=[float(val(k)) for k in ("skill_weight","concept_weight","title_weight")]

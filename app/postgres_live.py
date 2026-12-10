@@ -173,3 +173,26 @@ def ranked(repo,*,q="",geo="any",employment="",minimum=None,currency="PHP",sort=
           apply_url=j["apply_url"] if mode=="local-personal" else None))
     out.sort(key=lambda j:(bool(j["match"]["conflicts"]),j["match"]["score"] is None,-(j["match"]["score"] or 0),j["title"],j["ref"]) if sort=="match" else (-j["updated"],j["ref"]))
     return out
+
+
+def save_verified(repo,key,label):
+    """Persist only a user label and opaque reference, never provider fields."""
+    import re
+    if not isinstance(key,str) or not re.fullmatch("[a-f0-9]{64}",key):
+        raise ValueError("Invalid listing reference")
+    label=clean_text(label,200,True)
+    row=repo.conn.execute("SELECT mode FROM career.live_visible WHERE ref=%s",(key,)).fetchone()
+    if not row: raise LookupError("Listing no longer available")
+    stored=key if row[0]=="local-personal" else ref("detail-rehearsal:"+key)
+    repo.conn.execute("DELETE FROM career.removed_opportunities WHERE user_id=%s AND source='himalayas' AND reference=%s",(repo.user_id,stored))
+    saved=repo.conn.execute("""INSERT INTO career.saved_opportunities(user_id,id,source,provider_ref,label)
+       VALUES(%s,%s,'himalayas',%s,%s) ON CONFLICT(user_id,source,provider_ref)
+       DO UPDATE SET provider_ref=excluded.provider_ref RETURNING id""",(repo.user_id,uuid4(),stored,label)).fetchone()[0]
+    created=repo.conn.execute("""INSERT INTO career.applications(user_id,id,saved_id)
+       VALUES(%s,%s,%s) ON CONFLICT(user_id,saved_id) DO NOTHING RETURNING id""",
+       (repo.user_id,uuid4(),saved)).fetchone()
+    if created:
+        repo.conn.execute("INSERT INTO career.application_events(user_id,id,application_id,new_status) VALUES(%s,%s,%s,'Saved')",
+          (repo.user_id,uuid4(),created[0]))
+        return created[0]
+    return repo.conn.execute("SELECT id FROM career.applications WHERE user_id=%s AND saved_id=%s",(repo.user_id,saved)).fetchone()[0]

@@ -100,9 +100,11 @@ class WorkspaceRepository:
 
     def detail(self,ident):
         return self._one("""SELECT a.id,a.status,a.notes,a.applied_date,a.follow_up_date,a.recruiter_name,a.recruiter_email,
-          a.offered_salary,a.salary_currency,s.label,s.source,j.url AS apply_url
+          a.offered_salary,a.salary_currency,s.label,s.source,
+          coalesce(j.url,l.payload->>'apply_url') AS apply_url,l.payload->>'guid' AS source_url,l.checked AS source_checked
           FROM career.applications a JOIN career.saved_opportunities s ON s.user_id=a.user_id AND s.id=a.saved_id
           LEFT JOIN career.manual_jobs j ON j.user_id=s.user_id AND j.id=s.manual_job_id
+          LEFT JOIN career.live_visible l ON s.source='himalayas' AND l.ref=s.provider_ref AND l.mode='local-personal'
           WHERE a.user_id=%s AND a.id=%s""",(ident,))
 
     def history(self,ident):
