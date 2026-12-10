@@ -153,6 +153,11 @@ def notifications_html(reminders,settings,E):
     return _head("REMINDERS","Follow-up reminders","A quiet, local view of the next actions you have scheduled.")+body+f'<p class="muted">Reminder preference: {"enabled" if settings["reminders_enabled"] else "disabled"} · Time zone: {E(settings["timezone"])}. Email and Telegram delivery are not connected.</p>'
 
 def assistant_html(profile,drafts,E,hidden,generated=None,application=None):
+    import os
+    from . import optional_ai
+    external=''
+    if not application and os.getenv("CAREER_MODE")=="protected-local" and optional_ai.enabled():
+        external='<div class="notice">Optional external AI: only use manually entered job details and your confirmed profile. Review provider privacy and billing terms. No provider listing content or raw CV. Output may be wrong; review before saving.</div><label>Writing engine<select name="engine"><option value="local">Local templates (free)</option><option value="openai">OpenAI (may incur charges)</option></select></label><label>External draft type<select name="kind"><option value="cover-letter">Cover letter</option><option value="recruiter-message">Recruiter message</option><option value="follow-up">Follow-up</option><option value="interview-prep">Interview preparation</option></select></label><label class="inline-check"><input type="checkbox" name="consent" value="yes"> I consent to sending the confirmed draft context to OpenAI for this request.</label>'
     output=[]
     for kind,content in (generated or {}).items():
         label={"cover-letter":"Cover letter","recruiter-message":"Recruiter message","follow-up":"Follow-up email","interview-prep":"Interview preparation"}[kind]
@@ -163,11 +168,11 @@ def assistant_html(profile,drafts,E,hidden,generated=None,application=None):
     title=application["title"] if application else ""
     company=application["company"] if application else ""
     return _head("APPLICATION ASSISTANT","Prepare your application","Create editable, truthful starting drafts from your confirmed profile and the details you provide.")+f"""
-<section class="panel"><div class="notice">Local template-based writing assistant. It does not call an external AI service. Review every statement before using it; no application is sent.</div>
+<section class="panel"><div class="notice">Local templates are the default. Optional external AI requires explicit enablement and consent. Review every statement before using it; no application is sent.</div>
 <form method="post" action="/assistant/generate">{hidden()}<input type="hidden" name="application_id" value="{app_id}">
 <div class="form-grid">{_field(E,"Job title","title",title)}{_field(E,"Company","company",company)}<label>Writing tone<select name="tone"><option value="professional">Professional</option><option value="warm">Warm</option><option value="concise">Concise</option></select></label></div>
 {_area(E,"Your own relevant achievement or example (optional)","achievement","",True)}{_area(E,"Why this role interests you (optional)","motivation","",True)}
-<p class="muted">Only confirmed skills, roles and experience are used from your profile. Your achievement and motivation are inserted as you provide them.</p><button>Generate editable drafts</button></form></section>
+{external}<p class="muted">Only confirmed skills, roles and experience are used from your profile. Your achievement and motivation are inserted as you provide them.</p><button>Generate editable drafts</button></form></section>
 {"".join(output)}<section class="panel"><h2>Saved application documents</h2>{saved or '<p class="muted">No saved documents yet.</p>'}<a class="pill-link" href="/assistant/attach?application_id={app_id}">Add a text document</a></section>"""
 
 def manual_detail_html(job,matching,E,hidden):

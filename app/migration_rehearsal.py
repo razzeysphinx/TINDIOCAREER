@@ -35,7 +35,7 @@ COLUMNS={
 REQUIRED={"profile","profile_details","profile_snapshots","jobs","saved_opportunities","applications",
           "application_events","document_drafts","saved_searches","workspace_settings","removed_opportunities",
           "live_policy","discovery_state","discovery_jobs","discovery_cache","discovery_runs"}
-OPTIONAL={"discovery_tracker","sqlite_sequence"}
+OPTIONAL={"discovery_tracker","sqlite_sequence","integration_ai_usage","integration_delivery"} # operational counters remain in original recovery; do not enable integrations after cutover until reconciled
 MAX_DB=64*1024*1024
 
 def _rows(db,table):

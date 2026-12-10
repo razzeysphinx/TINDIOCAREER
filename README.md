@@ -49,3 +49,5 @@ W05 [detail-verified Himalayas adapter](docs/W05/POSTGRES_LIVE_CANDIDATE.md): ga
 
 ## Start the protected personal preview
 See [W05 local personal preview runbook](docs/W05/PERSONAL_PREVIEW.md). The existing SQLite workspace now has a bounded opt-in verified-job refresh button in protected mode. Use synthetic profiles, never expose publicly, and verify encrypted recovery before upgrading. No PostgreSQL cutover or real user data authorized.
+
+Optional external AI drafting and private summary notifications: [configuration and remaining gates](docs/W05/OPTIONAL_INTEGRATIONS.md). Disabled by default; no keys, billing or external sends in CI.

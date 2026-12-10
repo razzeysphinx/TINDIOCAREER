@@ -12,7 +12,7 @@ from .workspace_ui import dashboard_html, saved_html, applications_html, applica
 from .shell import render_page
 from .security import LocalSecurity
 from .parser import parse_document
-from . import intelligence as ai, live, discovery as discovery_engine, workspace, assistant, personal_sync
+from . import intelligence as ai, live, discovery as discovery_engine, workspace, assistant, personal_sync, optional_ai
 
 app=FastAPI(title="Tindio Career — local preview",docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
@@ -345,13 +345,20 @@ def application_assistant(application_id:int|None=None):
         return page(assistant_html(ai.read_profile(db),workspace.drafts(db,application_id),E,hidden,application=item),"assistant")
 
 @app.post("/assistant/generate")
-def generate_documents(token:str=Form(...),title:str=Form(...),company:str=Form(...),achievement:str=Form(""),motivation:str=Form(""),tone:str=Form("professional"),application_id:str=Form("")):
+def generate_documents(token:str=Form(...),title:str=Form(...),company:str=Form(...),achievement:str=Form(""),motivation:str=Form(""),tone:str=Form("professional"),application_id:str=Form(""),engine:str=Form("local"),consent:str=Form(""),kind:str=Form("cover-letter")):
     check(token)
     try:
         with closing(connect(DB)) as db:
             item=workspace.get_application(db,int(application_id)) if application_id else None
             if application_id and not item: raise ValueError("Application record not found.")
-            generated=assistant.generate(ai.read_profile(db),title=title,company=company,achievement=achievement,motivation=motivation,tone=tone)
+            profile=ai.read_profile(db)
+            if engine=="openai":
+                if os.getenv("CAREER_MODE")!="protected-local" or item is not None:
+                    raise ValueError("External drafting requires protected mode and manually entered job details; no saved provider content.")
+                generated=optional_ai.generate(db,profile,title=title,company=company,achievement=achievement,motivation=motivation,tone=tone,kind=kind,consent=consent=="yes")
+            elif engine=="local":
+                generated=assistant.generate(profile,title=title,company=company,achievement=achievement,motivation=motivation,tone=tone)
+            else: raise ValueError("Unknown writing engine.")
             return page(assistant_html(ai.read_profile(db),workspace.drafts(db,int(application_id) if application_id else None),E,hidden,generated,item),"assistant")
     except ValueError as exc: return error(exc,"assistant")
 
