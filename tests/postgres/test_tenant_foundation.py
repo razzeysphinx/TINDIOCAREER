@@ -485,6 +485,12 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
         with page.expect_response(lambda response: response.url==ORIGIN+"/ui/action" and response.request.method=="POST") as submitted:
             job.get_by_role("button").click()
         assert submitted.value.status==303
+        assert submitted.value.headers["location"]=="/ui/discover"
+        assert any(x["title"]=="Chromium PG synthetic" and x["url"]=="https://example.test/chromium-pg" for x in a.get("/workspace/jobs").json())
+        # Playwright routing intercepts the original URL but not necessarily its redirect.
+        # Check persistence via the API and perform a separate intercepted browser GET.
+        response=page.goto(ORIGIN+"/ui/discover")
+        assert response and response.status==200
         expect(page.get_by_role("heading",name="Chromium PG synthetic",exact=True)).to_be_visible(timeout=10000)
         out=Path("postgres-browser-artifacts"); out.mkdir(exist_ok=True)
         for width in (390,768,1024,1440):

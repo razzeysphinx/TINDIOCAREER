@@ -13,3 +13,5 @@ Visual parity is partial: no live provider or source-policy schema, no uploaded 
 The Chromium bridge test renders all eight pages at 390, 768, 1024 and 1440px and submits a manual job form. It blocks external requests and uses synthetic cookie credentials from the test login. It does not verify real TLS, production sign-in or a production browser network. Screenshots are synthetic and retained seven days. Verify actual CI result before sign-off.
 
 Browser run 48567457327 failed at immediate heading visibility. The next check explicitly verifies form submission status and waits for the resulting heading. See POSTGRES_DISCOVERY.md for current verification scope.
+
+The Chromium bridge test checks actual POST response, Location and persisted record, then explicitly navigates to the page. Automatic redirect following remains unverified in the interception harness; real HTTPS browser tests are still required.
