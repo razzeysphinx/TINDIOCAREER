@@ -4,7 +4,8 @@ Production use is NOT approved by this factory. A real TLS reverse proxy,
 restricted DB roles, account provisioning and operator acceptance remain gates.
 No public deployment, source activation, external AI or notifications here.
 """
-import os,asyncio
+import os,asyncio,time
+from collections import deque
 from contextlib import closing
 from urllib.parse import urlsplit,parse_qs
 from fastapi import FastAPI,Request,HTTPException
@@ -26,8 +27,16 @@ BODY_LIMIT=6*1024*1024
 class RequestGuard:
     def __init__(self,app,origin):
         self.app=app; self.origin=origin; self.host=urlsplit(origin).netloc.encode()
+        self.slots=asyncio.Semaphore(16)
+        self.login_attempts={}
+        self.login_global=deque()
     async def __call__(self,scope,receive,send):
         if scope["type"]!="http": return await self.app(scope,receive,send)
+        if self.slots.locked():
+            return await JSONResponse({"detail":"Server busy"},status_code=503,headers={"Cache-Control":"no-store","Retry-After":"5"})(scope,receive,send)
+        async with self.slots:
+            await self._http(scope,receive,send)
+    async def _http(self,scope,receive,send):
         headers={}
         async def reject(status,message):
             await JSONResponse({"detail":message},status_code=status,headers={"Cache-Control":"no-store"})(scope,receive,send)
@@ -39,6 +48,18 @@ class RequestGuard:
             return await reject(403,"HTTPS origin required")
         if scope["method"] not in ("GET","HEAD","OPTIONS"):
             if headers.get(b"origin")!=self.origin.encode(): return await reject(403,"Origin denied")
+            if scope["path"]=="/auth/google/start":
+                # Per-process coarse rate limits, using ASGI peer only (never
+                # arbitrary X-Forwarded-For). Private staging may share one proxy IP.
+                now=time.monotonic()
+                while self.login_global and self.login_global[0]<=now-60: self.login_global.popleft()
+                self.login_attempts={k:v for k,v in self.login_attempts.items() if v and v[-1]>now-60}
+                if len(self.login_global)>=30: return await reject(429,"Login temporarily limited")
+                peer=(scope.get("client") or ("unknown",0))[0]
+                queue=self.login_attempts.setdefault(peer,deque())
+                while queue and queue[0]<=now-60: queue.popleft()
+                if len(queue)>=10: return await reject(429,"Login temporarily limited")
+                queue.append(now); self.login_global.append(now)
             length=headers.get(b"content-length")
             if length is not None and (not length.isdigit() or len(length)>9 or int(length)>BODY_LIMIT):
                 return await reject(413,"Request too large")
@@ -188,6 +209,9 @@ def _validate_dsn(dsn,role):
             raise ValueError("Restricted database role required; no privileged memberships")
         if not conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()[0]:
             raise ValueError("Encrypted database transport required")
+        owns=conn.execute("""SELECT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname='career' AND nspowner=(SELECT oid FROM pg_roles WHERE rolname=current_user))
+          OR EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='career' AND c.relowner=(SELECT oid FROM pg_roles WHERE rolname=current_user))""").fetchone()[0]
+        if owns: raise ValueError("Runtime role must not own the workspace schema or relations")
 
 def create_configured_app():
     # Factory is intentionally gated and is not referenced by a deploy workflow.

@@ -18,6 +18,8 @@ def tenant_transaction(conn,user_id):
     if conn.info.transaction_status != TransactionStatus.IDLE:
         raise RuntimeError("Tenant context requires a fresh transaction.")
     with conn.transaction():
+        conn.execute("SET LOCAL statement_timeout='15s'")
+        conn.execute("SET LOCAL lock_timeout='5s'")
         conn.execute("SELECT set_config('career.user_id',%s,true)",(str(uid),))
         yield TenantRepository(conn,uid)
 

@@ -62,3 +62,5 @@ Configured PostgreSQL personal-owner optional AI and notification adapters plus 
 Release security tools: [configured sandbox, encrypted PostgreSQL recovery and optional worker](docs/W05/RELEASE_SECURITY.md). All configured effects remain gated; no actual deployment.
 
 Workspace enhancement details: [authorized imports, milestone reminders, match alerts and analytics](docs/W05/WORKSPACE_COMPLETION.md). Additional ATS formats are offline and permission-gated, not automated scraping.
+
+Operational tools: `scripts.staging_preflight`, `scripts.provision_account`, `scripts.reconcile_source_state`, and `scripts.postgres_backup`. All setup, approvals, secrets and live acceptance remain deferred. No public release or hosted migration performed.

@@ -23,9 +23,10 @@ def setup():
         admin.execute("CREATE ROLE career_app LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("CREATE ROLE career_auth LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("CREATE ROLE career_discovery LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
+        admin.execute("CREATE ROLE career_provisioner LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         from app.schema_migrations import apply
-        assert apply(admin)==[1,2,3,4,5,6,7]
+        assert apply(admin)==[1,2,3,4,5,6,7,8]
         assert apply(admin)==[]
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
@@ -968,3 +969,31 @@ def test_ats_offline_import_formats():
         assert "not retained" not in str(rows)
         with pytest.raises(ValueError): parse(source,json.dumps(data),**{**params,"accepted":False})
     assert parse("greenhouse",json.dumps(greenhouse),**params)[0]["url"].endswith("?ref=original")
+
+
+def test_provisioner_least_privilege(setup):
+    from app.google_oidc import ISSUER
+    with psycopg.connect("postgresql://career_provisioner:synthetic_ci_only@127.0.0.1:5432/career_test",autocommit=True) as c:
+        owner=uuid4()
+        c.execute("INSERT INTO career.accounts(id) VALUES(%s)",(owner,))
+        c.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES(%s,%s,%s)",(ISSUER,"provisioned-synthetic",owner))
+        assert c.execute("SELECT user_id FROM career.auth_identities WHERE subject='provisioned-synthetic'").fetchone()[0]==owner
+        for query in ("SELECT * FROM career.profiles","SELECT * FROM career.auth_sessions","DELETE FROM career.accounts","UPDATE career.auth_identities SET subject='changed'"):
+            with pytest.raises(errors.InsufficientPrivilege): c.execute(query)
+
+def test_source_quota_reconciliation(live_catalog,setup,recovered_db):
+    import sqlite3,hashlib
+    from datetime import datetime,timezone,timedelta
+    from app.source_reconciliation import reconcile
+    _,recovery=recovered_db
+    now=datetime.now(timezone.utc)
+    with sqlite3.connect(recovery) as db:
+        db.execute("UPDATE discovery_state SET utc_day=?,requests=7,suspended=1,last_request=?,next_allowed=? WHERE mode='live'",(int(now.timestamp())//86400,int(now.timestamp()),int(now.timestamp()+3600)))
+    sha=hashlib.sha256(recovery.read_bytes()).hexdigest()
+    live_catalog.execute("UPDATE career.live_source SET owner_id=%s,enabled=false,requests=2,reconciled_hash=NULL WHERE source='himalayas'",(setup[0],))
+    assert reconcile(live_catalog,setup[0],recovery,sha,now=now)=="reconciled disabled"
+    state=live_catalog.execute("SELECT enabled,suspended,requests,next_allowed FROM career.live_source").fetchone()
+    assert state[:3]==(False,True,9) and state[3]>=now+timedelta(seconds=3599)
+    assert reconcile(live_catalog,setup[0],recovery,sha,now=now)=="already reconciled"
+    assert live_catalog.execute("SELECT requests FROM career.live_source").fetchone()[0]==9
+    assert hashlib.sha256(recovery.read_bytes()).hexdigest()==sha
