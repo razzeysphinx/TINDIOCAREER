@@ -103,9 +103,11 @@ def test_workspace_routes_and_responsive_shell(tmp_path,monkeypatch):
     assert home.status_code==200 and "Tindio Career" in home.text and 'aria-label="Main navigation"' in home.text
     assert "@media(max-width:760px)" in home.text and "Skip to content" in home.text
     c.post("/jobs",data={"token":token,"title":"Analyst","company":"Example","location":"Remote","url":"https://example.test/role","skills":"sql,excel"})
+    c.post("/jobs",data={"token":token,"title":"Support Specialist","company":"Another Example","location":"Remote","url":"https://example.test/role-2","skills":"customer service"})
     saved=c.get("/saved")
     assert "Analyst" in saved.text and "Select to compare" in saved.text
     c.post("/saved/manual",data={"token":token,"job_id":"1"})
+    c.post("/saved/manual",data={"token":token,"job_id":"2"})
     record=c.get("/applications/1")
     assert "Opening the employer's page does not change this application status" in record.text
     rejected=c.post("/applications/update",data={"token":token,"application_id":"1","status":"Applied"})
@@ -113,7 +115,9 @@ def test_workspace_routes_and_responsive_shell(tmp_path,monkeypatch):
     updated=c.post("/applications/update",data={"token":token,"application_id":"1","status":"Applied","confirm_applied":"yes","notes":"Applied manually"})
     assert updated.status_code==303
     assert "Applied" in c.get("/applications?view=board").text
-    assert c.post("/compare",data=[("token",token),("ids","1"),("ids","2")]).status_code in (200,303)
+    compare=c.post("/compare",data={"token":token,"ids":["1","2"]})
+    assert compare.status_code==303
+    assert "Compare opportunities" in c.get("/compare?ids=1%2C2").text
     assert c.get("/settings").status_code==200
     assert c.get("/notifications").status_code==200
     assert "user_label" in c.get("/export.csv").text
