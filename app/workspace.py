@@ -110,7 +110,7 @@ def items(db,*,include_archived=True):
         else: j=live_map.get(row["reference"])
         title=manual["title"] if manual else (j["title"] if j else row["label"])
         company=manual["company"] if manual else (j["company"] if j else ("Manual job unavailable" if row["source"]=="manual" else "Himalayas listing unavailable"))
-        location=manual["location"] if manual else (", ".join(j["countries"] or []) if j and j["countries"] else ("Manual job unavailable" if row["source"]=="manual" else ("Geography unknown" if j is None else "Remote; restrictions not disclosed"))
+        location=manual["location"] if manual else (", ".join(j["countries"] or []) if j and j["countries"] else ("Manual job unavailable" if row["source"]=="manual" else ("Geography unknown" if j is None else "Remote; restrictions not disclosed")))
         apply_url=manual["url"] if manual else (j["apply_url"] if j else None)
         salary=None; employment=None; geo="unknown"; matching=None
         if j:
