@@ -94,7 +94,8 @@ def test_truthful_assistant_uses_only_confirmed_facts():
     assert "Data Analyst" in cover and "Python" in cover and "4 years" in cover
     assert "Built a monthly report" in cover and "Google Data Analytics" not in cover
     empty=assistant.generate(ai.profile_data(),title="Assistant",company="Example")
-    assert "I have confirmed" not in empty and "certified" not in empty.lower()
+    empty_text="\n".join(empty.values())
+    assert "I have confirmed" not in empty_text and "certified" not in empty_text.lower()
 
 def test_workspace_routes_and_responsive_shell(tmp_path,monkeypatch):
     path=tmp_path/"routes.sqlite3"; monkeypatch.setattr(main,"DB",str(path))
