@@ -48,6 +48,11 @@ def setup(db):
       id INTEGER PRIMARY KEY CHECK(id=1), payload TEXT NOT NULL, updated INTEGER NOT NULL);
     """)
     with db:
+        columns={r["name"] for r in db.execute("PRAGMA table_info(saved_searches)")}
+        if "use_preferences" not in columns:
+            db.execute("ALTER TABLE saved_searches ADD COLUMN use_preferences INTEGER NOT NULL DEFAULT 0")
+        if "sort_order" not in columns:
+            db.execute("ALTER TABLE saved_searches ADD COLUMN sort_order TEXT NOT NULL DEFAULT 'match'")
         if _has_table(db,"jobs"):
             for row in db.execute("SELECT id,title,company,status FROM jobs").fetchall():
                 if db.execute("SELECT 1 FROM removed_opportunities WHERE source=? AND reference=?",("manual",str(row["id"]))).fetchone(): continue
@@ -205,19 +210,21 @@ def remove_saved(db,saved_id):
         if app: db.execute("DELETE FROM document_drafts WHERE application_id=?",(app["id"],))
         db.execute("DELETE FROM saved_opportunities WHERE id=?",(saved_id,))
 
-def save_search(db,*,name,query="",geo="any",employment="",compatible_only=False,min_salary="",currency=""):
+def save_search(db,*,name,query="",geo="any",employment="",compatible_only=False,min_salary="",currency="",use_preferences=False,sort_order="match"):
     setup(db); name=name.strip()
     if not name or len(name)>100: raise ValueError("Give this saved search a name (up to 100 characters).")
     if len(query)>100 or len(employment)>40: raise ValueError("Search filter is too long.")
     if geo not in ("any","compatible","conflict","unknown"): raise ValueError("Invalid geography filter.")
+    if employment not in ("","Full Time","Part Time","Contract","Freelance","Temporary","Internship"): raise ValueError("Invalid employment filter.")
+    if sort_order not in ("match","newest"): raise ValueError("Invalid sort order.")
     salary=None
     if min_salary:
         try: salary=float(min_salary)
         except ValueError: raise ValueError("Enter a valid minimum salary.")
         if not math.isfinite(salary) or not 0<=salary<=1e12 or not re.fullmatch(r"[A-Z]{3}",currency): raise ValueError("Enter a valid salary and three-letter currency.")
     with db:
-        db.execute("INSERT INTO saved_searches(name,query,geo,employment,compatible_only,min_salary,currency,created) VALUES(?,?,?,?,?,?,?,?)",
-          (name,query.strip(),geo,employment.strip(),int(bool(compatible_only)),salary,currency if salary is not None else "",int(time.time())))
+        db.execute("INSERT INTO saved_searches(name,query,geo,employment,compatible_only,min_salary,currency,created,use_preferences,sort_order) VALUES(?,?,?,?,?,?,?,?,?,?)",
+          (name,query.strip(),geo,employment.strip(),int(bool(compatible_only)),salary,currency if salary is not None else "",int(time.time()),int(bool(use_preferences)),sort_order))
     return db.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 def searches(db):
@@ -289,3 +296,13 @@ def get_draft(db,draft_id):
 
 def export_rows(db):
     return items(db)
+
+def preference_matches(job,settings):
+    """Opt-in filters for the current Philippines-scoped remote source only."""
+    country=settings["country"].strip().casefold()
+    if country not in ("any","philippines","the philippines","ph"): return False
+    if country!="any" and job["geo"]!="compatible": return False
+    if settings["work_mode"] not in ("Remote","Any"): return False
+    normalize=lambda value: " ".join((value or "").casefold().replace("-"," ").split())
+    allowed={normalize(value) for value in settings["employment_types"]}
+    return not allowed or normalize(job["employment"]) in allowed

@@ -20,12 +20,12 @@ Tables added: saved_opportunities, applications, application_events, document_dr
 ## Honest limitations / incomplete W04 acceptance
 - The writing helper is deterministic and local, not an LLM-powered AI assistant. It uses only confirmed skills, roles, experience and user-entered text; it does not generate interview packs, ATS résumé rewrites or job-specific qualification analysis beyond W03.
 - Notifications are local follow-up reminders only. No email/Telegram sending, saved-search alerts, daily/weekly digest scheduler, notification deduplication or immediate high-match alerts.
-- Quiet hours, time zone and digest frequency are stored preferences for future delivery; they do not currently schedule, localize or suppress notifications.
-- Country/work-mode/employment preferences are stored. The current Himalayas adapter is still Philippines-scoped; preferences are not yet a cross-source filtering engine.
+- Follow-up dates now use the configured time zone; quiet hours and digest frequency are not yet enforced by a scheduler.
+- Saved country/work-mode/employment preferences can be applied explicitly in discovery. The current Himalayas adapter is still Philippines-scoped and remote-only; other countries and non-remote modes are not supported by that source.
 - No multiple résumé versions, attachments, duplicate application detection, analytics suite, account login, tenant isolation or cloud sync.
 - The current provider returns title/company/categories and structured fields, not full job descriptions. No missing description or requirement is invented.
 - Existing legacy W02 tracker controls remain visible temporarily for backwards compatibility; the unified W04 tracker is the primary workspace.
-- Real browser visual checks, responsive screenshots, keyboard/screen-reader audit, measured color contrast, and end-to-end tests in Chrome/Edge have not been performed. Route-level FastAPI tests and responsive stylesheet checks are not a substitute.
+- Automated real Chromium browser tests and screenshot capture passed at four widths; manual screenshot review, screen-reader audit, measured contrast, and Edge-specific testing remain outstanding.
 - SQLite schema is additive and local. Production PostgreSQL migration, authentication, encrypted storage, parser isolation, CSRF/session hardening, backups and data-subject workflows remain W05.
 - No real CV should be uploaded until W05 privacy/security gates pass.
 
@@ -46,3 +46,12 @@ Open http://127.0.0.1:8000. Existing local database is additive; back it up befo
 - Escaped formula-like CSV cells. Follow-up date comparisons use the configured time zone.
 - Added layout overflow safeguards, keyboard focus styling, and a browser test job with synthetic data, loopback-only requests, Chromium at four viewport widths, and screenshot artifacts. Browser results must be checked before claiming success. Full manual visual and screen-reader inspection remain separate gates.
 - No external AI, email, Telegram, production services or real personal data enabled.
+
+### Browser verification (2026-12-10)
+GitHub Actions run https://github.com/razzeysphinx/TINDIOCAREER/actions/runs/48553647083 on b907040 passed 65 tests and Chromium smoke tests for 12 routes at 390, 768, 1024 and 1440px. Synthetic screenshots: https://github.com/razzeysphinx/TINDIOCAREER/actions/runs/48553647083/artifacts/16409555885 (seven-day retention). No real user data or provider calls. Screenshot images have not been manually inspected.
+
+### Saved preference follow-up
+Explicit Use saved preferences applies supported source-specific country, employment and work arrangement filters. Saved searches preserve sort order, zero salary and the preference toggle. Windows zoneinfo support via tzdata. Regression tests added; the latest workflow must pass before final sign-off.
+
+### Notification delivery decision
+Keep local reminders operational. Future outbound delivery requires explicit opt-in per channel, a durable outbox with unique event keys, timezone-aware quiet hours, digest grouping, retry limits and unsubscribe controls. No provider credentials, paid services, background processes or real résumé data are authorized in this increment. External AI and delivery are deferred until privacy and provider decisions are made.

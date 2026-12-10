@@ -104,8 +104,8 @@ def discover(compatible_only:bool=False):
         return page(discovery_html(db,E,compatible_only),"discover")
 
 @app.get("/discover/live",response_class=HTMLResponse)
-def discover_live(q:str="",geo:str="any",employment:str="",min_salary:str="",currency:str="PHP",sort:str="match",compatible_only:bool=False):
-    if len(q)>100 or geo not in ("any","compatible","conflict","unknown") or employment not in ("","Full Time","Part Time","Contract","Freelance") or sort not in ("match","newest"):
+def discover_live(q:str="",geo:str="any",employment:str="",min_salary:str="",currency:str="PHP",sort:str="match",compatible_only:bool=False,use_preferences:bool=False):
+    if len(q)>100 or geo not in ("any","compatible","conflict","unknown") or employment not in ("","Full Time","Part Time","Contract","Freelance","Temporary","Internship") or sort not in ("match","newest"):
         return error("One or more search filters are invalid.","discover")
     if min_salary:
         try: value=float(min_salary)
@@ -114,7 +114,7 @@ def discover_live(q:str="",geo:str="any",employment:str="",min_salary:str="",cur
         if not re.fullmatch(r"[A-Za-z]{3}",currency): return error("Enter a three-letter currency code.","discover")
         currency=currency.upper()
     with closing(connect(DB)) as db:
-        return page(live_html(db,E,hidden,compatible_only,q,geo,employment,min_salary,currency,sort),"discover")
+        return page(live_html(db,E,hidden,compatible_only,q,geo,employment,min_salary,currency,sort,use_preferences),"discover")
 
 @app.post("/discover/live/save")
 def save_live(token:str=Form(...),guid:str=Form(...),label:str=Form(...)):
@@ -140,11 +140,11 @@ def update_live_status(token:str=Form(...),id:int=Form(...),status:str=Form(...)
     return RedirectResponse("/applications",303)
 
 @app.post("/searches/save")
-def save_search(token:str=Form(...),name:str=Form(...),query:str=Form(""),geo:str=Form("any"),employment:str=Form(""),min_salary:str=Form(""),currency:str=Form("PHP"),compatible_only:str=Form("")):
+def save_search(token:str=Form(...),name:str=Form(...),query:str=Form(""),geo:str=Form("any"),employment:str=Form(""),min_salary:str=Form(""),currency:str=Form("PHP"),compatible_only:str=Form(""),use_preferences:str=Form(""),sort_order:str=Form("match")):
     check(token)
     try:
         with closing(connect(DB)) as db:
-            workspace.save_search(db,name=name,query=query,geo=geo,employment=employment,min_salary=min_salary,currency=currency.upper(),compatible_only=compatible_only in ("yes","true","1"))
+            workspace.save_search(db,name=name,query=query,geo=geo,employment=employment,min_salary=min_salary,currency=currency.upper(),compatible_only=compatible_only in ("yes","true","1"),use_preferences=use_preferences in ("yes","true","1"),sort_order=sort_order)
     except ValueError as exc: return error(exc,"discover")
     return RedirectResponse("/discover/live",303)
 

@@ -6,3 +6,6 @@ __pycache__/
 .env.*
 !.env.example
 uploads/
+
+# Synthetic local browser QA artifacts
+browser-artifacts/

@@ -43,3 +43,22 @@ def test_removed_live_reference_is_not_recreated(tmp_path):
         workspace.remove_saved(db,item["saved_id"])
         assert workspace.items(db)==[]
         assert db.execute("SELECT count(*) FROM discovery_tracker").fetchone()[0]==1
+
+
+def test_preference_filter_and_saved_search_replay(tmp_path,monkeypatch):
+    with connect(tmp_path/"prefs.sqlite3") as db:
+        settings=workspace.get_settings(db)
+        assert workspace.preference_matches({"geo":"compatible","employment":"Full Time"},settings)
+        assert not workspace.preference_matches({"geo":"unknown","employment":"Full Time"},settings)
+        assert not workspace.preference_matches({"geo":"compatible","employment":"Internship"},settings)
+        assert not workspace.preference_matches({"geo":"compatible","employment":"Full Time"},dict(settings,work_mode="Hybrid"))
+        assert not workspace.preference_matches({"geo":"compatible","employment":"Full Time"},dict(settings,country="Canada"))
+        assert workspace.preference_matches({"geo":"unknown","employment":None},dict(settings,country="Any",employment_types=[]))
+    monkeypatch.setattr(main,"DB",str(tmp_path/"prefs.sqlite3"))
+    c=TestClient(main.app)
+    c.post("/searches/save",data={"token":main.TOKEN,"name":"Filtered","use_preferences":"yes","sort_order":"newest","min_salary":"0","currency":"PHP"})
+    with connect(main.DB) as db:
+        row=workspace.searches(db)[0]
+        assert row["sort_order"]=="newest" and row["use_preferences"]==1 and row["min_salary"]==0
+    response=c.get("/discover/live")
+    assert "sort=newest" in response.text and "use_preferences=true" in response.text and "min_salary=0.0" in response.text
