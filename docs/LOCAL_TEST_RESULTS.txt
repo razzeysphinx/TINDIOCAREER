@@ -1,0 +1,4 @@
+Local starter package result recorded before initial GitHub upload:
+..... [100%]
+5 passed in 0.45s
+GitHub CI results must be verified separately.
