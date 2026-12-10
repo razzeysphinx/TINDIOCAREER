@@ -1,145 +1,312 @@
-import os, secrets, html
+import os, secrets, html, csv, io
 from contextlib import closing
-from fastapi import FastAPI, Request, Form, File, UploadFile, HTTPException
-from fastapi.responses import HTMLResponse, RedirectResponse
+from urllib.parse import urlencode
+from fastapi import FastAPI, Form, File, UploadFile, HTTPException
+from fastapi.responses import HTMLResponse, RedirectResponse, PlainTextResponse, Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from .core import connect, extract_text, skills_in, split_skills, rank, add_job, STATUSES, MAX_BYTES
 from .discovery_ui import discovery_html
 from .live_ui import live_html
-from . import intelligence as ai
 from .intelligence_ui import profile_html, match_html
-from . import live, discovery as discovery_engine
-from .core import connect, extract_text, skills_in, split_skills, rank, add_job, STATUSES, MAX_BYTES
+from .workspace_ui import dashboard_html, saved_html, applications_html, application_detail_html, compare_html, settings_html, notifications_html, assistant_html, manual_detail_html
+from .shell import render_page
+from . import intelligence as ai, live, discovery as discovery_engine, workspace, assistant
 
-app=FastAPI(title='Tindio Career — local preview',docs_url=None,redoc_url=None,openapi_url=None)
-app.add_middleware(TrustedHostMiddleware,allowed_hosts=['localhost','127.0.0.1','testserver'])
-DB=os.getenv('CAREER_DB','career.local.sqlite3'); TOKEN=secrets.token_urlsafe(32)
-E=lambda s:html.escape(str(s),quote=True)
+app=FastAPI(title="Tindio Career — local preview",docs_url=None,redoc_url=None,openapi_url=None)
+app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
+DB=os.getenv("CAREER_DB","career.local.sqlite3")
+TOKEN=secrets.token_urlsafe(32)
+E=lambda value:html.escape(str(value),quote=True)
+
 def check(token):
-    if not secrets.compare_digest(token,TOKEN): raise HTTPException(403,'Invalid form token')
-def hidden(): return f'<input type="hidden" name="token" value="{TOKEN}">'
-def page(content):
-    return HTMLResponse('''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tindio Career</title><style>body{font:16px system-ui;color:#172e29;background:#f4f7f5;margin:0}main{max-width:1000px;margin:auto;padding:32px 20px}header{border-bottom:1px solid #ccd9d2;margin-bottom:26px}small{color:#51665e}section,article{background:white;border:1px solid #dbe5df;padding:20px;margin:14px 0;border-radius:10px}h1{font-size:36px;letter-spacing:-1px}h2{font-size:20px}label{display:block;margin:10px 0}input,select,textarea,button{font:inherit;padding:9px;border:1px solid #aabbb2;border-radius:5px;max-width:100%;box-sizing:border-box}input:not([type=hidden]),textarea{width:100%}button,.apply{background:#145944;color:white;padding:10px 16px;border:0;text-decoration:none;display:inline-block;border-radius:5px;cursor:pointer}a{color:#145944}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.score{font-weight:bold;color:#145944}@media(max-width:700px){.grid{grid-template-columns:1fr}}</style><main><header><small>LOCAL DEVELOPMENT PREVIEW · PRIVATE WORKSPACE</small><h1>Tindio Career</h1><p>Discover opportunities. Apply on your terms.</p></header>'''+content+'</main></html>',headers={'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff'})
-def error(exc): return page(f'<p>{E(exc)}</p><a href="/">Return to dashboard</a>')
-def back(): return RedirectResponse('/',303)
-@app.get('/',response_class=HTMLResponse)
-def home(q:str=''):
+    if not secrets.compare_digest(token,TOKEN): raise HTTPException(403,"Invalid form token")
+
+def hidden():
+    return f'<input type="hidden" name="token" value="{TOKEN}">'
+
+def page(content,active="dashboard",title="Tindio Career"):
+    return render_page(content,active,title)
+
+def error(exc,active="dashboard"):
+    return page(f'<div class="notice warning">{E(exc)}</div><a class="pill-link" href="/">Return to dashboard</a>',active)
+
+def back():
+    return RedirectResponse("/",303)
+
+@app.get("/",response_class=HTMLResponse)
+def home():
     with closing(connect(DB)) as db:
-        p=db.execute('SELECT skills FROM profile WHERE id=1').fetchone(); profile=split_skills(p['skills']) if p else []
-        rows=db.execute('SELECT * FROM jobs ORDER BY id DESC').fetchall()
-    jobs=[(j,rank(profile,split_skills(j['skills']))) for j in rows if q.lower() in (' '.join([j['title'],j['company'],j['location'],j['skills']])).lower()]
-    jobs.sort(key=lambda pair:pair[1]['score'] if pair[1]['score'] is not None else -1,reverse=True)
-    items=''
-    for j,m in jobs:
-        options=''.join(f'<option{" selected" if s==j["status"] else ""}>{E(s)}</option>' for s in STATUSES)
-        score=f'{m["score"]}% skill overlap' if m['score'] is not None else 'No requirements entered'
-        items+=f'<article><small>{E(j["company"])} · {E(j["location"] or "Location unknown")} · Manual import</small><h2>{E(j["title"])}</h2><p class="score">{score}</p><p>Matched: {E(", ".join(m["matched"]) or "None")}<br>Unconfirmed: {E(", ".join(m["gaps"]) or "None")}</p><a class="apply" href="{E(j["url"])}" target="_blank" rel="noopener noreferrer">Open original listing</a><form method="post" action="/status">{hidden()}<input type="hidden" name="id" value="{j["id"]}"><label>Application status <select name="status">{options}</select></label><button>Update status</button></form></article>'
-    return page(f'<div class="grid"><section><h2>1. Your résumé</h2><form method="post" action="/resume" enctype="multipart/form-data">{hidden()}<label>PDF, DOCX or TXT (5 MB)<input type="file" name="file" accept=".pdf,.docx,.txt" required></label><button>Extract skills for review</button></form><form method="post" action="/profile">{hidden()}<label>Confirmed skills (comma-separated)<textarea name="skills">{E(", ".join(profile))}</textarea></label><button>Save profile</button></form><small>Only confirmed skills are saved. No external AI calls.</small></section><section><h2>2. Save an opportunity</h2><form method="post" action="/jobs">{hidden()}<label>Job title<input name="title" required maxlength="200"></label><label>Company<input name="company" required maxlength="200"></label><label>Location<input name="location" maxlength="200"></label><label>Original HTTPS link<input name="url" type="url" required></label><label>Required skills (comma-separated)<input name="skills"></label><button>Save job</button></form></section></div><p><a href="/discover">Discover jobs — synthetic preview</a> · <a href="/discover/live">Live discovery</a> · <a href="/profile/advanced">Professional profile & matching</a></p><h2>Your opportunities · {len(rows)}</h2><p><small>Skill overlap is not hiring probability or eligibility. Live source access requires local policy opt-in.</small></p><form method="get"><label>Search saved jobs<input name="q" value="{E(q)}"></label><button>Search</button></form>{items or "<section>No jobs to show. Add a listing you have permission to save.</section>"}')
-@app.post('/resume')
+        stats=workspace.dashboard(db)
+        profile=ai.read_profile(db)
+        health=discovery_engine.health(db,"live")
+        return page(dashboard_html(stats,health,profile,E,hidden),"dashboard")
+
+@app.post("/resume")
 async def resume(token:str=Form(...),file:UploadFile=File(...)):
     check(token)
-    try: found=skills_in(extract_text(file.filename or '',await file.read(MAX_BYTES+1)))
-    except Exception: return error('Unable to parse this file. Use a supported, valid text-based document within the size limits.')
+    try: found=skills_in(extract_text(file.filename or "",await file.read(MAX_BYTES+1)))
+    except Exception: return error("Unable to parse this file. Use a supported, valid text-based document within the size limits.","profile")
     finally: await file.close()
-    return page(f'<h2>Review suggested skills</h2><p>Check and edit the extracted terms before saving. No résumé file or text is retained by the application.</p><form method="post" action="/profile">{hidden()}<label>Skills<textarea name="skills">{E(", ".join(found))}</textarea></label><button>Confirm and save</button></form><p><a href="/">Cancel</a></p>')
-@app.post('/profile')
-def profile(token:str=Form(...),skills:str=Form('')):
+    return page(f'<h1>Review suggested skills</h1><p>Check and edit the extracted terms before saving. No résumé file or text is retained.</p><form method="post" action="/profile">{hidden()}<label>Confirmed skills<textarea name="skills">{E(", ".join(found))}</textarea></label><button>Confirm and save</button></form><a class="pill-link" href="/profile/advanced">Open full profile</a>',"profile")
+
+@app.post("/profile")
+def profile(token:str=Form(...),skills:str=Form("")):
     check(token)
-    with closing(connect(DB)) as db: db.execute('INSERT INTO profile VALUES(1,?) ON CONFLICT(id) DO UPDATE SET skills=excluded.skills',(','.join(split_skills(skills)),)); db.commit()
-    return back()
-@app.post('/jobs')
-def jobs(token:str=Form(...),title:str=Form(...),company:str=Form(...),url:str=Form(...),location:str=Form(''),skills:str=Form('')):
+    with closing(connect(DB)) as db:
+        db.execute("INSERT INTO profile VALUES(1,?) ON CONFLICT(id) DO UPDATE SET skills=excluded.skills",(",".join(split_skills(skills)),))
+        db.commit()
+    return RedirectResponse("/profile/advanced",303)
+
+@app.post("/jobs")
+def jobs(token:str=Form(...),title:str=Form(...),company:str=Form(...),url:str=Form(...),location:str=Form(""),skills:str=Form("")):
     check(token)
     try:
         with closing(connect(DB)) as db: add_job(db,title,company,location,url,skills)
     except ValueError as exc: return error(exc)
-    return back()
-@app.post('/status')
+    return RedirectResponse("/saved",303)
+
+@app.get("/jobs/{job_id}",response_class=HTMLResponse)
+def manual_job_detail(job_id:int):
+    with closing(connect(DB)) as db:
+        job=db.execute("SELECT * FROM jobs WHERE id=?",(job_id,)).fetchone()
+        if not job: raise HTTPException(404,"Job not found")
+        profile=ai.read_profile(db)
+        matching=ai.match(profile,ai.job_data(job["title"],required=job["skills"],geo="unknown",requirements_reviewed=True)) if profile else None
+        return page(manual_detail_html(job,matching,E,hidden),"discover")
+
+@app.post("/status")
 def status(token:str=Form(...),id:int=Form(...),status:str=Form(...)):
     check(token)
-    if status not in STATUSES: raise HTTPException(400,'Invalid status')
-    with closing(connect(DB)) as db: db.execute('UPDATE jobs SET status=? WHERE id=?',(status,id)); db.commit()
-    return back()
+    if status not in STATUSES: raise HTTPException(400,"Invalid status")
+    with closing(connect(DB)) as db:
+        db.execute("UPDATE jobs SET status=? WHERE id=?",(status,id)); db.commit()
+    return RedirectResponse("/saved",303)
 
-@app.get('/discover',response_class=HTMLResponse)
+@app.get("/discover",response_class=HTMLResponse)
 def discover(compatible_only:bool=False):
     with closing(connect(DB)) as db:
-        return page(discovery_html(db,E,compatible_only))
+        return page(discovery_html(db,E,compatible_only),"discover")
 
-@app.get('/discover/live',response_class=HTMLResponse)
-def discover_live(compatible_only:bool=False):
+@app.get("/discover/live",response_class=HTMLResponse)
+def discover_live(q:str="",geo:str="any",employment:str="",min_salary:str="",currency:str="PHP",sort:str="match",compatible_only:bool=False):
+    if len(q)>100 or geo not in ("any","compatible","conflict","unknown") or employment not in ("","Full Time","Part Time","Contract","Freelance") or sort not in ("match","newest"):
+        return error("One or more search filters are invalid.","discover")
+    if min_salary:
+        try: value=float(min_salary)
+        except ValueError: return error("Enter a valid minimum monthly salary.","discover")
+        if value<0 or value>1e12 or not value< float("inf"): return error("Enter a valid minimum monthly salary.","discover")
+        if len(currency)!=3 or not currency.isalpha(): return error("Enter a three-letter currency code.","discover")
+        currency=currency.upper()
     with closing(connect(DB)) as db:
-        return page(live_html(db,E,hidden,compatible_only))
+        return page(live_html(db,E,hidden,compatible_only,q,geo,employment,min_salary,currency,sort),"discover")
 
-@app.post('/discover/live/save')
+@app.post("/discover/live/save")
 def save_live(token:str=Form(...),guid:str=Form(...),label:str=Form(...)):
     check(token)
     try:
-        with closing(connect(DB)) as db: live.save(db,guid,label)
-    except (ValueError,discovery_engine.DiscoveryError) as exc: return error(exc)
-    return RedirectResponse('/discover/live',303)
+        with closing(connect(DB)) as db:
+            # Keep the W02 compatibility tracker while W04 adds a unified application record.
+            live.save(db,guid,label)
+            workspace.save_live(db,guid,label)
+    except (ValueError,discovery_engine.DiscoveryError) as exc: return error(exc,"discover")
+    return RedirectResponse("/saved",303)
 
-@app.post('/discover/live/status')
-def update_live_status(token:str=Form(...),id:int=Form(...),status:str=Form(...),notes:str=Form('')):
+@app.post("/discover/live/status")
+def update_live_status(token:str=Form(...),id:int=Form(...),status:str=Form(...),notes:str=Form("")):
     check(token)
     try:
         with closing(connect(DB)) as db: live.set_status(db,id,status,notes)
-    except ValueError as exc: return error(exc)
-    return RedirectResponse('/discover/live',303)
+    except ValueError as exc: return error(exc,"applications")
+    return RedirectResponse("/applications",303)
 
-@app.get('/profile/advanced',response_class=HTMLResponse)
-def advanced_profile():
-    with closing(connect(DB)) as db:
-        return page(profile_html(ai.read_profile(db),E,hidden))
-
-@app.post('/profile/analyze')
-async def analyze_profile(token:str=Form(...),file:UploadFile=File(...)):
+@app.post("/searches/save")
+def save_search(token:str=Form(...),name:str=Form(...),query:str=Form(""),geo:str=Form("any"),employment:str=Form(""),min_salary:str=Form(""),currency:str=Form("PHP"),compatible_only:str=Form("")):
     check(token)
     try:
-        draft=ai.extract_profile(extract_text(file.filename or '',await file.read(MAX_BYTES+1)))
-    except Exception:
-        return error('Unable to parse this résumé. Use a supported text-based document.')
-    finally:
-        await file.close()
-    with closing(connect(DB)) as db:
-        return page(profile_html(ai.read_profile(db),E,hidden,draft))
+        with closing(connect(DB)) as db:
+            workspace.save_search(db,name=name,query=query,geo=geo,employment=employment,min_salary=min_salary,currency=currency.upper(),compatible_only=compatible_only in ("yes","true","1"))
+    except ValueError as exc: return error(exc,"discover")
+    return RedirectResponse("/discover/live",303)
 
-@app.post('/profile/confirm')
-def confirm_profile(token:str=Form(...),skills:str=Form(''),roles:str=Form(''),years:str=Form(''),
-                    education:str=Form(''),certifications:str=Form(''),not_held:str=Form(''),
-                    target_roles:str=Form(''),excluded:str=Form(''),minimum_salary:str=Form(''),currency:str=Form(''),
-                    skill_weight:float=Form(55),concept_weight:float=Form(35),title_weight:float=Form(10)):
+@app.post("/searches/remove")
+def delete_search(token:str=Form(...),search_id:int=Form(...)):
+    check(token)
+    with closing(connect(DB)) as db: workspace.remove_search(db,search_id)
+    return RedirectResponse("/discover/live",303)
+
+@app.get("/profile/advanced",response_class=HTMLResponse)
+def advanced_profile():
+    with closing(connect(DB)) as db:
+        return page(profile_html(ai.read_profile(db),E,hidden),"profile")
+
+@app.post("/profile/analyze")
+async def analyze_profile(token:str=Form(...),file:UploadFile=File(...)):
+    check(token)
+    try: draft=ai.extract_profile(extract_text(file.filename or "",await file.read(MAX_BYTES+1)))
+    except Exception: return error("Unable to parse this résumé. Use a supported text-based document.","profile")
+    finally: await file.close()
+    with closing(connect(DB)) as db:
+        return page(profile_html(ai.read_profile(db),E,hidden,draft),"profile")
+
+@app.post("/profile/confirm")
+def confirm_profile(token:str=Form(...),skills:str=Form(""),roles:str=Form(""),years:str=Form(""),education:str=Form(""),certifications:str=Form(""),not_held:str=Form(""),target_roles:str=Form(""),excluded:str=Form(""),minimum_salary:str=Form(""),currency:str=Form(""),skill_weight:float=Form(55),concept_weight:float=Form(35),title_weight:float=Form(10)):
     check(token)
     try:
         p=ai.profile_data(skills,roles,years,education,certifications,not_held,target_roles,excluded,minimum_salary,currency,[skill_weight,concept_weight,title_weight])
         with closing(connect(DB)) as db: ai.save_profile(db,p)
-    except ValueError as exc: return error(exc)
-    return RedirectResponse('/profile/advanced',303)
+    except ValueError as exc: return error(exc,"profile")
+    return RedirectResponse("/profile/advanced",303)
 
-@app.post('/profile/clear')
-def delete_profile(token:str=Form(...),confirm:str=Form('')):
+@app.post("/profile/clear")
+def delete_profile(token:str=Form(...),confirm:str=Form("")):
     check(token)
-    if confirm!='yes': raise HTTPException(400,'Explicit confirmation required')
+    if confirm!="yes": raise HTTPException(400,"Explicit confirmation required")
     with closing(connect(DB)) as db: ai.clear_profile(db)
-    return RedirectResponse('/profile/advanced',303)
+    return RedirectResponse("/profile/advanced",303)
 
-@app.get('/match',response_class=HTMLResponse)
+@app.get("/match",response_class=HTMLResponse)
 def match_view():
-    return page(match_html(E,hidden))
+    return page(match_html(E,hidden),"assistant")
 
-@app.post('/match/draft')
-def draft_match(token:str=Form(...),title:str=Form(''),description:str=Form('')):
+@app.post("/match/draft")
+def draft_match(token:str=Form(...),title:str=Form(""),description:str=Form("")):
     check(token)
     try:
         if len(title)>300: raise ValueError("Title too long")
-        return page(match_html(E,hidden,ai.description_draft(description),title=title))
-    except ValueError as exc: return error(exc)
+        return page(match_html(E,hidden,ai.description_draft(description),title=title),"assistant")
+    except ValueError as exc: return error(exc,"assistant")
 
-@app.post('/match/score')
-def score_match(token:str=Form(...),title:str=Form(...),required:str=Form(''),preferred:str=Form(''),
-                min_years:str=Form(''),certifications:str=Form(''),geo:str=Form('unknown'),reviewed:str=Form('')):
+@app.post("/match/score")
+def score_match(token:str=Form(...),title:str=Form(...),required:str=Form(""),preferred:str=Form(""),min_years:str=Form(""),certifications:str=Form(""),geo:str=Form("unknown"),reviewed:str=Form("")):
     check(token)
     try:
-        j=ai.job_data(title,required=required,preferred=preferred,min_years=min_years,certifications=certifications,geo=geo,requirements_reviewed=reviewed=='yes')
-        with closing(connect(DB)) as db: result=ai.match(ai.read_profile(db),j)
-        return page(match_html(E,hidden,result=result,title=title,confirmed=j))
-    except ValueError as exc: return error(exc)
+        job=ai.job_data(title,required=required,preferred=preferred,min_years=min_years,certifications=certifications,geo=geo,requirements_reviewed=reviewed=="yes")
+        with closing(connect(DB)) as db: result=ai.match(ai.read_profile(db),job)
+        return page(match_html(E,hidden,result=result,title=title,confirmed=job),"assistant")
+    except ValueError as exc: return error(exc,"assistant")
+
+@app.get("/saved",response_class=HTMLResponse)
+def saved():
+    with closing(connect(DB)) as db:
+        return page(saved_html(workspace.items(db,include_archived=False),E,hidden),"saved")
+
+@app.post("/saved/manual")
+def save_manual(token:str=Form(...),job_id:int=Form(...)):
+    check(token)
+    try:
+        with closing(connect(DB)) as db: workspace.save_manual(db,job_id)
+    except ValueError as exc: return error(exc,"saved")
+    return RedirectResponse("/saved",303)
+
+@app.post("/saved/remove")
+def remove_saved(token:str=Form(...),saved_id:int=Form(...),confirm:str=Form("")):
+    check(token)
+    if confirm!="yes": raise HTTPException(400,"Confirm removal first")
+    with closing(connect(DB)) as db: workspace.remove_saved(db,saved_id)
+    return RedirectResponse("/saved",303)
+
+@app.post("/compare")
+def compare_post(token:str=Form(...),ids:list[int]=Form([])):
+    check(token)
+    ids=list(dict.fromkeys(ids))
+    if not 2<=len(ids)<=3: return error("Select two or three saved opportunities to compare.","saved")
+    return RedirectResponse("/compare?"+urlencode({"ids":",".join(map(str,ids))}),303)
+
+@app.get("/compare",response_class=HTMLResponse)
+def compare_view(ids:str=""):
+    try: selected=list(dict.fromkeys(int(x) for x in ids.split(",") if x))
+    except ValueError: raise HTTPException(400,"Invalid comparison selection")
+    if not 2<=len(selected)<=3: return error("Select two or three saved opportunities from the Saved page.","saved")
+    with closing(connect(DB)) as db:
+        all_items=workspace.items(db)
+        choices=[x for x in all_items if x["saved_id"] in selected]
+        if len(choices)!=len(selected): return error("One or more selected opportunities are no longer saved.","saved")
+        choices.sort(key=lambda x:selected.index(x["saved_id"]))
+        return page(compare_html(choices,E),"saved")
+
+@app.get("/applications",response_class=HTMLResponse)
+def applications(view:str="list",show_archived:bool=False):
+    if view not in ("list","board"): view="list"
+    with closing(connect(DB)) as db:
+        return page(applications_html(workspace.items(db,include_archived=show_archived),E,view),"applications")
+
+@app.get("/applications/{application_id}",response_class=HTMLResponse)
+def application_detail(application_id:int):
+    with closing(connect(DB)) as db:
+        item=workspace.get_application(db,application_id)
+        if not item: raise HTTPException(404,"Application record not found")
+        return page(application_detail_html(item,workspace.history(db,application_id),workspace.drafts(db,application_id),E,hidden),"applications")
+
+@app.post("/applications/update")
+def update_application(token:str=Form(...),application_id:int=Form(...),status:str=Form(...),confirm_applied:str=Form(""),applied_date:str=Form(""),follow_up_date:str=Form(""),recruiter_name:str=Form(""),recruiter_email:str=Form(""),offered_salary:str=Form(""),salary_currency:str=Form(""),notes:str=Form("")):
+    check(token)
+    try:
+        with closing(connect(DB)) as db:
+            workspace.update_application(db,application_id,status=status,confirm_applied=confirm_applied=="yes",applied_date=applied_date,follow_up_date=follow_up_date,recruiter_name=recruiter_name,recruiter_email=recruiter_email,offered_salary=offered_salary,salary_currency=salary_currency.upper(),notes=notes)
+    except ValueError as exc: return error(exc,"applications")
+    return RedirectResponse(f"/applications/{application_id}",303)
+
+@app.get("/settings",response_class=HTMLResponse)
+def settings():
+    with closing(connect(DB)) as db:
+        return page(settings_html(workspace.get_settings(db),E,hidden),"settings")
+
+@app.post("/settings/update")
+def update_settings(token:str=Form(...),country:str=Form("Philippines"),work_mode:str=Form("Remote"),employment_types:list[str]=Form([]),timezone:str=Form("Asia/Manila"),reminders_enabled:str=Form(""),summary_frequency:str=Form("off"),quiet_start:str=Form("21:00"),quiet_end:str=Form("08:00")):
+    check(token)
+    try:
+        with closing(connect(DB)) as db:
+            workspace.update_settings(db,country=country,work_mode=work_mode,employment_types=employment_types,timezone=timezone,reminders_enabled=reminders_enabled=="yes",summary_frequency=summary_frequency,quiet_start=quiet_start,quiet_end=quiet_end)
+    except ValueError as exc: return error(exc,"settings")
+    return RedirectResponse("/settings",303)
+
+@app.get("/notifications",response_class=HTMLResponse)
+def notifications():
+    with closing(connect(DB)) as db:
+        settings=workspace.get_settings(db)
+        return page(notifications_html(workspace.due_reminders(db),settings,E),"notifications")
+
+@app.get("/assistant",response_class=HTMLResponse)
+def application_assistant(application_id:int|None=None):
+    with closing(connect(DB)) as db:
+        item=workspace.get_application(db,application_id) if application_id else None
+        if application_id and not item: raise HTTPException(404,"Application record not found")
+        return page(assistant_html(ai.read_profile(db),workspace.drafts(db,application_id),E,hidden,application=item),"assistant")
+
+@app.post("/assistant/generate")
+def generate_documents(token:str=Form(...),title:str=Form(...),company:str=Form(...),achievement:str=Form(""),motivation:str=Form(""),tone:str=Form("professional"),application_id:str=Form("")):
+    check(token)
+    try:
+        with closing(connect(DB)) as db:
+            item=workspace.get_application(db,int(application_id)) if application_id else None
+            if application_id and not item: raise ValueError("Application record not found.")
+            generated=assistant.generate(ai.read_profile(db),title=title,company=company,achievement=achievement,motivation=motivation,tone=tone)
+            return page(assistant_html(ai.read_profile(db),workspace.drafts(db,int(application_id) if application_id else None),E,hidden,generated,item),"assistant")
+    except ValueError as exc: return error(exc,"assistant")
+
+@app.post("/assistant/save")
+def save_document(token:str=Form(...),kind:str=Form(...),title:str=Form(...),content:str=Form(...),application_id:str=Form("")):
+    check(token)
+    try:
+        app_id=int(application_id) if application_id else None
+        with closing(connect(DB)) as db: workspace.save_draft(db,application_id=app_id,kind=kind,title=title,content=content)
+    except ValueError as exc: return error(exc,"assistant")
+    target=f"/assistant?application_id={app_id}" if app_id else "/assistant"
+    return RedirectResponse(target,303)
+
+@app.get("/assistant/download/{draft_id}")
+def download_document(draft_id:int):
+    with closing(connect(DB)) as db: draft=workspace.get_draft(db,draft_id)
+    if not draft: raise HTTPException(404,"Draft not found")
+    return PlainTextResponse(draft["content"],headers={"Content-Disposition":f'attachment; filename="tindio-career-draft-{draft_id}.txt"',"Cache-Control":"no-store"})
+
+@app.get("/export.csv")
+def export_workspace():
+    with closing(connect(DB)) as db: rows=workspace.export_rows(db)
+    stream=io.StringIO(); writer=csv.writer(stream)
+    writer.writerow(["source","user_label","status","applied_date","follow_up_date","recruiter_name","recruiter_email","offered_salary","salary_currency","private_notes"])
+    for row in rows:
+        # For provider listings, export only the user's own label and tracker fields.
+        label=row["label"] if row["source"]=="himalayas" else row["title"]
+        writer.writerow([row["source"],label,row["status"],row["applied_date"],row["follow_up_date"],row["recruiter_name"],row["recruiter_email"],row["offered_salary"],row["salary_currency"],row["notes"]])
+    return Response(stream.getvalue(),media_type="text/csv",headers={"Content-Disposition":'attachment; filename="tindio-career-workspace.csv"',"Cache-Control":"no-store"})
