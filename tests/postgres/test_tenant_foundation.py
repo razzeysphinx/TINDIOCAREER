@@ -21,12 +21,14 @@ def setup():
         assert admin.execute("SELECT current_database()").fetchone()[0]=="career_test"
         assert admin.execute("SELECT to_regnamespace('career')").fetchone()[0] is None
         admin.execute("CREATE ROLE career_app LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
+        admin.execute("CREATE ROLE career_auth LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         with admin.transaction():
             admin.execute(Path("db/postgres/001_tenant_foundation.sql").read_text(),prepare=False)
+            admin.execute(Path("db/postgres/002_auth_sessions.sql").read_text(),prepare=False)
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
-        admin.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES('https://synthetic.invalid','alice',%s)",(a,))
+        admin.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES('https://synthetic.invalid','alice',%s),('https://synthetic.invalid','bob',%s)",(a,b))
     return a,b
 
 @pytest.fixture
@@ -225,3 +227,116 @@ def test_rehearsal_rejects_precision_loss(conn,migration_owner,recovered_db):
         m.rehearse(conn,recovered,migration_owner)
     with tenant_transaction(conn,migration_owner):
         assert not any(m._read_target(conn,migration_owner).values())
+
+
+@pytest.fixture
+def auth_clients(setup):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi.testclient import TestClient
+    from app.auth_test_web import make_test_app,ORIGIN
+    key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    app=make_test_app(key.public_key())
+    with TestClient(app,base_url=ORIGIN,headers={"Origin":ORIGIN}) as a, TestClient(app,base_url=ORIGIN,headers={"Origin":ORIGIN}) as b:
+        yield a,b,key
+
+def signed_token(key,nonce,sub="alice",**overrides):
+    import time,jwt
+    now=int(time.time())
+    claims=dict(iss="https://synthetic.invalid",aud="tindio-career-ci",sub=sub,iat=now,exp=now+300,nonce=nonce)
+    claims.update(overrides)
+    return jwt.encode(claims,key,algorithm="RS256")
+
+def login(client,key,sub="alice"):
+    challenge=client.post("/auth/start").json()
+    r=client.post("/auth/test-callback",json={"state":challenge["state"],"id_token":signed_token(key,challenge["nonce"],sub)})
+    assert r.status_code==200
+    return r
+
+def test_auth_role_boundaries(conn,setup):
+    from app.auth_test_web import AUTH_DSN
+    with pytest.raises(errors.InsufficientPrivilege):
+        conn.execute("SELECT * FROM career.auth_sessions")
+    with psycopg.connect(AUTH_DSN,autocommit=True) as auth:
+        with pytest.raises(errors.InsufficientPrivilege):
+            auth.execute("SELECT * FROM career.profiles")
+        with pytest.raises(errors.InsufficientPrivilege):
+            auth.execute("UPDATE career.auth_identities SET subject='changed'")
+        with pytest.raises(errors.InsufficientPrivilege):
+            auth.execute("UPDATE career.auth_sessions SET user_id=%s",(setup[0],))
+
+def test_login_signature_state_nonce_and_replay(auth_clients):
+    import time
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    a,b,key=auth_clients
+    assert a.get("/me").status_code==401
+    assert a.post("/auth/start",headers={"Origin":"https://evil.invalid"}).status_code==403
+    c=a.post("/auth/start").json()
+    good=signed_token(key,c["nonce"])
+    assert b.post("/auth/test-callback",json={"state":c["state"],"id_token":good}).status_code==401
+    assert a.post("/auth/test-callback",json={"state":"x"*43,"id_token":good}).status_code==401
+    r=a.post("/auth/test-callback",json={"state":c["state"],"id_token":good})
+    assert r.status_code==200
+    assert a.post("/auth/test-callback",json={"state":c["state"],"id_token":good}).status_code==401
+    for overrides in [{"iss":"https://evil.invalid"},{"aud":"wrong"},{"exp":int(time.time())-60},{"azp":"wrong"},{"nonce":"wrong"},{"sub":"unprovisioned"}]:
+        c=b.post("/auth/start").json()
+        assert b.post("/auth/test-callback",json={"state":c["state"],"id_token":signed_token(key,c["nonce"],**overrides)}).status_code==401
+    c=b.post("/auth/start").json()
+    wrong=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    assert b.post("/auth/test-callback",json={"state":c["state"],"id_token":signed_token(wrong,c["nonce"])}).status_code==401
+    assert b.get("/me").status_code==401
+
+def test_sessions_rotation_logout_and_csrf(auth_clients):
+    from app.auth_test_web import SESSION
+    a,b,key=auth_clients
+    first=login(a,key)
+    cookie=a.cookies.get(SESSION)
+    header=first.headers.get_list("set-cookie")[0].lower()
+    assert "secure" in header and "httponly" in header and "samesite=strict" in header and "path=/" in header and "domain=" not in header
+    second=login(a,key)
+    assert cookie!=a.cookies.get(SESSION)
+    b.cookies.set(SESSION,cookie)
+    assert b.get("/me").status_code==401
+    assert a.post("/auth/logout").status_code==403
+    assert a.post("/auth/logout",headers={"x-csrf-token":first.json()["csrf"]}).status_code==403
+    current=a.cookies.get(SESSION)
+    assert a.post("/auth/logout",headers={"x-csrf-token":second.json()["csrf"]}).status_code==200
+    b.cookies.clear()
+    b.cookies.set(SESSION,current)
+    assert b.get("/me").status_code==401
+
+def test_server_session_expiry_and_challenge_expiry(auth_clients):
+    from app.auth_test_web import SESSION,LOGIN
+    from app.auth_preview import digest
+    a,b,key=auth_clients
+    with psycopg.connect(DSN,autocommit=True) as admin:
+        login(a,key)
+        admin.execute("UPDATE career.auth_sessions SET last_seen=now()-interval '31 minutes' WHERE digest=%s",(digest(a.cookies.get(SESSION)),))
+        assert a.get("/me").status_code==401
+        login(b,key,"bob")
+        admin.execute("UPDATE career.auth_sessions SET expires_at=now()-interval '1 second' WHERE digest=%s",(digest(b.cookies.get(SESSION)),))
+        assert b.get("/me").status_code==401
+        c=a.post("/auth/start").json()
+        admin.execute("UPDATE career.login_challenges SET expires_at=now()-interval '1 second' WHERE digest=%s",(digest(a.cookies.get(LOGIN)),))
+        assert a.post("/auth/test-callback",json={"state":c["state"],"id_token":signed_token(key,c["nonce"])}).status_code==401
+
+def test_authenticated_web_routes_reject_cross_account_access(auth_clients,conn,setup):
+    a,b,key=auth_clients
+    alice,bob=setup
+    with tenant_transaction(conn,alice) as r:
+        app_id=r.add_manual_job("Auth route private","Example","https://example.test/auth-private")
+        r.save_profile({"skills":["alice synthetic"]})
+    with tenant_transaction(conn,bob) as r:
+        r.save_profile({"skills":["bob synthetic"]})
+    ca=login(a,key).json()["csrf"]
+    cb=login(b,key,"bob").json()["csrf"]
+    assert a.get("/me").json()["profile"]=={"skills":["alice synthetic"]}
+    assert b.get("/me",headers={"X-User-ID":str(alice)}).json()["profile"]=={"skills":["bob synthetic"]}
+    path=f"/applications/{app_id}"
+    assert a.get(path).status_code==200
+    assert b.get(path).status_code==404
+    body={"status":"Interested","notes":"modified"}
+    assert b.post(path,json=body,headers={"x-csrf-token":cb}).status_code==404
+    assert a.post(path,json=body,headers={"x-csrf-token":cb}).status_code==403
+    assert a.post(path,json={"status":"Applied"},headers={"x-csrf-token":ca}).status_code==400
+    assert a.post(path,json=body,headers={"x-csrf-token":ca}).status_code==200
+    assert a.get(path).json()["notes"]=="modified"

@@ -34,3 +34,5 @@ See [security and recovery runbook](docs/W05/SECURITY_AND_RECOVERY.md). For prot
 W05 isolated PostgreSQL experiment: [schema, tenant tests and transition gates](docs/W05/POSTGRES_FOUNDATION.md). The running application still uses local SQLite; no production database has been provisioned.
 
 W05 synthetic migration rehearsal: [scope and reconciliation](docs/W05/MIGRATION_REHEARSAL.md). Existing local app remains on SQLite; no actual data migration or deployment.
+
+W05 isolated authentication foundation: [scope and remaining gates](docs/W05/AUTH_FOUNDATION.md). The synthetic harness is not a deployment entry point; existing local app unchanged.

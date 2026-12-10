@@ -19,3 +19,6 @@ References: https://www.postgresql.org/docs/17/ddl-rowsecurity.html ; https://ww
 
 ## Synthetic migration implementation
 See [MIGRATION_REHEARSAL.md](MIGRATION_REHEARSAL.md). The recovered-copy importer and CI-only reconciliation tests are added; production migration remains blocked. No real data or cloud target is supported.
+
+## Authentication foundation
+See [AUTH_FOUNDATION.md](AUTH_FOUNDATION.md). Synthetic signed identity verification, session and endpoint authorization harness added. No real OIDC provider or production login flow; app.main unchanged.
