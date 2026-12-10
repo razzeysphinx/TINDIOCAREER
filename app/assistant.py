@@ -40,7 +40,7 @@ Thank you,
 
 Hello [Recruiter name],
 
-I hope you are doing well. I am following up on my application for the {title} position at {company}. I remain interested in the opportunity and would appreciate any update you are able to share.
+I hope you are doing well. I would appreciate an update on the {title} opportunity at {company}. [If you have already applied, confirm the submission date and mention it here.] I remain interested in the opportunity and would welcome any information about the next steps.
 
 Thank you for your time.
 

@@ -47,6 +47,12 @@ def link(page,label,ident=None):
 def panel(title,content):
     return f'<section class="panel"><h2>{E(title)}</h2>{content}</section>'
 
+def disclosure(title,content,*,opened=False,danger=False):
+    return f'<details class="disclosure{" danger-zone" if danger else ""}"{" open" if opened else ""}><summary>{E(title)}</summary><div class="disclosure-body">{content}</div></details>'
+
+def empty(message):
+    return f'<div class="empty"><p>{E(message)}</p></div>'
+
 def form(token,action,content,label,ident=None):
     hidden=f'<input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="action" value="{E(action)}">'
     if ident: hidden+=f'<input type="hidden" name="id" value="{E(ident)}">'
@@ -57,7 +63,7 @@ def profile_of(r):
     return validate_profile(p) if p is not None else ai.profile_data()
 
 def application_cards(rows):
-    return "".join(f'<article class="job-card"><h2>{E(x["title"])}</h2><p>{E(x["company"])} · {E(x["status"])}</p>{link("applications","Manage",x["id"])}</article>' for x in rows) or '<p>No saved opportunities yet.</p>'
+    return "".join(f'<article class="job-card"><h2>{E(x["title"])}</h2><p class="meta">{E(x["company"])}</p><span class="badge">{E(x["status"])}</span><div>{link("applications","Manage application",x["id"])}</div></article>' for x in rows) or empty("No saved opportunities yet. Discover a job or import an authorized record to get started.")
 
 def match_view(p,title,skills,reviewed=False,semantic=False,**details):
     job=ai.job_data(title,required=skills,requirements_reviewed=reviewed,**details)
@@ -80,23 +86,24 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         d=r.dashboard()
         stats="".join(f'<div class="stat"><span class="label">{E(k.title())}</span><span class="value">{d[k]}</span></div>' for k in ("saved","applied","interviews","offers","reminders"))
         metrics=enhancements.analytics(r)
-        counts="".join(f'<li>{E(status)}: {E(n)}</li>' for status,n in metrics["status"])
+        maximum=max((n for _,n in metrics["status"]),default=1)
+        counts="".join(f'<div class="metric-row"><span>{E(status)}</span><strong>{n}</strong></div><div class="metric-track" aria-hidden="true"><span style="width:{round(100*n/maximum)}%"></span></div>' for status,n in metrics["status"])
         activity="".join(f'<li>{E(day)}: {E(n)} status events</li>' for day,n in metrics["activity"])
-        return f'<h1>Career workspace</h1><div class="stats">{stats}</div>'+panel("Recent opportunities",application_cards(d["recent"]))+panel("Application stages","<ul>"+counts+"</ul>")+panel("Last 30 days · status activity","<ul>"+activity+"</ul>")
+        return f'<h1>Career workspace</h1><p class="page-intro">Confirm your profile, discover relevant roles and track the applications you submit.</p><div class="inline-actions">{link("discover","Discover jobs")}{link("profile","Update profile")}</div><div class="stats">{stats}</div><div class="split">'+panel("Recent opportunities",application_cards(d["recent"]))+"<div>"+panel("Application stages",counts or empty("No application activity yet."))+panel("Last 30 days · status activity","<ul>"+activity+"</ul>" if activity else empty("No recent status changes."))+"</div></div>"
     if page=="discover":
         rows=[x for x in r.list_manual_jobs() if not q or q.casefold() in (x["title"]+" "+x["company"]+" "+x["skills"]).casefold()]
         p=profile_of(r)
         provenance={str(row[0]):row[1] for row in r.conn.execute("SELECT manual_job_id,source FROM career.manual_import_provenance WHERE user_id=%s",(r.user_id,))}
-        results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"],semantic=ranker=="learned")+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"} · {E(provenance.get(str(x["id"]),"manual"))} import; verify current availability.</p>'+form(token,"delete_import",check("Confirm permanent deletion of imported job and linked tracker records","confirm"),"Delete import",x["id"])) for x in rows)
+        results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"],semantic=ranker=="learned")+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"} · {E(provenance.get(str(x["id"]),"manual"))} import; verify current availability.</p>'+disclosure("Manage imported record",form(token,"delete_import",check("Confirm permanent deletion of imported job and linked tracker records","confirm"),"Delete import",x["id"]),danger=True)) for x in rows)
         catalog=[] if configured else pgd.ranked(r,q,geo,employment,minimum or None,currency,sort,ranker=ranker)
-        filters=f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}{select("Ranking method","ranker",("rules","learned"),ranker)}<button>Filter catalog</button></form>'
+        filters=f'<form method="get" action="/ui/discover" class="discovery-filters"><div class="form-grid">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}{select("Ranking method","ranker",("rules","learned"),ranker)}</div><div class="inline-actions"><button>Filter catalog</button><a href="/ui/discover">Reset filters</a></div><p class="meta">Geography, employment and salary constraints apply to Himalayas results. Employer snapshots and manual imports use keyword search only.</p></form>'
         if ranker=="learned": filters+='<p>Experimental learned ranking blends 20% local semantic similarity with the evidence score. Not independently validated. Required skills and eligibility still need review.</p>'
         fixture_cards=[]
         for j in catalog:
             m=j["match"]
             relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
             fixture_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} — {E(m["tier"])}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Synthetic Himalayas-shaped fixture; no external Apply link.</p>'+form(token,"save_fixture",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save fixture")))
-        fixture_section=panel("Synthetic catalog",filters+("".join(fixture_cards) or "<p>No fresh matching fixtures.</p>"))
+        fixture_section=panel("Synthetic catalog","".join(fixture_cards) or empty("No fresh matching fixtures."))
         live_cards=[]
         for j in ([] if configured and not source_enabled else pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort,ranker=ranker)):
             if configured and j["mode"]!="local-personal": continue
@@ -106,7 +113,7 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             live_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} · {E(m["tier"])}</p><p>Checked: {E(j["checked"])} UTC</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p>'+source+form(token,"save_verified",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save verified opportunity")))
         fixture_section+=panel("Detail-verified source catalog","".join(live_cards) or "<p>No fresh detail-verified listings. Live source is disabled by default.</p>")
         if configured:
-            fixture_section=panel("Source access",filters+("".join(live_cards) or "<p>No fresh, authorized listings. Source access remains disabled until operator activation.</p>") if source_enabled else "<p>Live catalog is disabled in configured staging until source permissions and operational acceptance are verified.</p>")
+            fixture_section=panel("Source access",("".join(live_cards) or empty("No fresh authorized listings. Check again after the next permitted synchronization.")) if source_enabled else empty("Live catalog is disabled until source permissions and operational acceptance are verified."))
         board_section=""
         if not configured or (os.getenv("CAREER_ENABLE_AUTHORIZED_ATS")=="yes" and os.getenv("CAREER_INTEGRATION_OWNER")==str(r.user_id)):
             cards=[]
@@ -114,18 +121,21 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
                 if q and q.casefold() not in (j["title"]+" "+j["company"]+" "+j["location"]).casefold(): continue
                 cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["location"])} · {E(j["source"])} · snapshot checked {E(j["checked_at"])}. Confirm availability on the employer page.</p>'+match_view(p,j["title"],"",semantic=ranker=="learned")+f'<a href="{E(j["url"])}" target="_blank" rel="noopener noreferrer">Original employer listing</a>'+form(token,"save_board",f'<input type="hidden" name="source" value="{E(j["source"])}"><input type="hidden" name="ref" value="{E(j["ref"])}">',"Save permitted record")))
             board_section=panel("Employer-authorized board snapshots","".join(cards) or "<p>No fresh approved employer snapshots.</p>")
-        batch=panel("Import permitted records",'<p>Paste user-created CSV or employer-authorized Greenhouse, Lever or Ashby JSON. No remote fetch. Import only records you have permission to retain; entries are historical tracking records, not verified open vacancies. CSV columns: title,company,url,location,skills (last two optional).</p>'+form(token,"batch_import",select("Format","format",imports.FORMATS,"csv")+field("Employer name (ATS formats)","company")+field("Board identifier (ATS formats)","board")+field("Permission record reference (not secret)","permission")+area("CSV or authorized JSON","raw")+check("I have permission to retain these records for my private use","confirm"),"Import records"))
-        return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+board_section+batch+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+area("Preferred skills","preferred")+field("Minimum years of experience","min_years")+field("Required credentials","certifications")+select("Geographic eligibility","match_geo",("unknown","compatible","conflict"),"unknown")+field("Monthly salary maximum","salary_max")+field("Salary currency","salary_currency")+check("I reviewed the requirements","reviewed")+check("Compare experimental learned semantic match","semantic"),"Estimate relevance"))
+        batch=disclosure("Import permitted records",'<p>Paste user-created CSV or employer-authorized Greenhouse, Lever or Ashby JSON. No remote fetch. Import only records you have permission to retain; entries are historical tracking records, not verified open vacancies. CSV columns: title,company,url,location,skills (last two optional).</p>'+form(token,"batch_import",select("Format","format",imports.FORMATS,"csv")+field("Employer name (ATS formats)","company")+field("Board identifier (ATS formats)","board")+field("Permission record reference (not secret)","permission")+area("CSV or authorized JSON","raw")+check("I have permission to retain these records for my private use","confirm"),"Import records"))
+        manual=disclosure("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))
+        review=disclosure("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+area("Preferred skills","preferred")+field("Minimum years of experience","min_years")+field("Required credentials","certifications")+select("Geographic eligibility","match_geo",("unknown","compatible","conflict"),"unknown")+field("Monthly salary maximum","salary_max")+field("Salary currency","salary_currency")+check("I reviewed the requirements","reviewed")+check("Compare experimental learned semantic match","semantic"),"Estimate relevance"))
+        return '<h1>Discover jobs</h1><p class="page-intro">Review opportunities from authorized sources. Matching estimates relevance, not eligibility or hiring odds. Apply only on the original employer page.</p>'+panel("Search and filter",filters)+'<div class="discovery-tools">'+manual+batch+review+'</div>'+fixture_section+board_section+panel("Your imported jobs",results or empty("No matching imports. Add a job or import authorized records above."))
+
     if page=="saved":
         rows=r.items()
         options="".join(check(x["title"],"compare_"+str(x["id"])) for x in rows)
-        return '<h1>Saved opportunities</h1>'+application_cards(rows)+panel("Compare two or three",form(token,"compare",options,"Compare selected"))
+        return '<h1>Saved opportunities</h1>'+application_cards(rows)+disclosure("Compare two or three",form(token,"compare",options,"Compare selected"))
     if page=="applications":
         if not ident:
             rows=r.items(True)
             controls='<p><a class="pill-link" href="/ui/applications?view=list">List view</a> <a class="pill-link" href="/ui/applications?view=board">Grouped board</a></p>'
             if view_mode=="board":
-                return '<h1>Application tracker</h1>'+controls+"".join(panel(status,application_cards([x for x in rows if x["status"]==status])) for status in WORKSPACE_STATUSES if any(x["status"]==status for x in rows))
+                return '<h1>Application tracker</h1>'+controls+'<div class="stage-board">'+"".join(f'<section class="stage-lane"><h2>{E(status)} · {sum(x["status"]==status for x in rows)}</h2>'+application_cards([x for x in rows if x["status"]==status])+'</section>' for status in WORKSPACE_STATUSES if any(x["status"]==status for x in rows))+"</div>"+(empty("No applications yet.") if not rows else "")
             return '<h1>Application tracker</h1>'+controls+application_cards(rows)
         x=r.detail(ident)
         fields=select("Status","status",WORKSPACE_STATUSES,x["status"])
@@ -139,13 +149,13 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         original=f'<a href="{E(x["apply_url"])}" target="_blank" rel="noopener noreferrer">Open original listing manually</a>' if x["apply_url"] else '<p>Provider listing unavailable.</p>'
         if x["source_url"]:
             original+=f'<p>Source: <a href="{E(x["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a> · Last checked: {E(x["source_checked"])} UTC. Verify availability on the original page.</p>'
-        return f'<h1>{E(x["label"])}</h1>'+original+panel("Application details",form(token,"application",fields,"Save application details",ident))+panel("Status history",events)+panel("Remove opportunity",form(token,"delete_application",check("Confirm permanent removal of application and linked documents","confirm"),"Delete opportunity",ident))
+        return f'<h1>{E(x["label"])}</h1>'+original+panel("Application details",form(token,"application",fields,"Save application details",ident))+panel("Status history",events)+disclosure("Remove opportunity",form(token,"delete_application",check("Confirm permanent removal of application and linked documents","confirm"),"Delete opportunity",ident),danger=True)
     if page=="profile":
         p=profile_of(r)
         fields=profile_fields(p)
         versions="".join(panel(x["name"],form(token,"restore",check("Confirm replace current profile","confirm"),"Restore version",x["id"])+form(token,"delete_snapshot",check("Confirm delete version","confirm"),"Delete version",x["id"])) for x in r.snapshots())
         upload=f'<form method="post" action="/ui/profile/upload" enctype="multipart/form-data"><input type="hidden" name="csrf" value="{E(token)}"><label>Résumé (PDF, DOCX or TXT, up to 5 MiB)<input type="file" name="file" accept=".pdf,.docx,.txt" required></label><button>Review résumé</button></form>'
-        return '<h1>Professional profile</h1><p>Synthetic documents only. Review all suggestions before confirming. Original files are not retained.</p>'+panel("Upload résumé",upload)+panel("Confirmed profile",form(token,"profile",fields,"Confirm profile"))+panel("Save résumé version",form(token,"snapshot",field("Version name","name"),"Save version"))+versions+panel("Clear profile",form(token,"clear_profile",check("Confirm deletion of profile and versions","confirm"),"Clear profile"))
+        return '<h1>Professional profile</h1><p>Synthetic documents only. Review all suggestions before confirming. Original files are not retained.</p>'+panel("Upload résumé",upload)+panel("Confirmed profile",form(token,"profile",fields,"Confirm profile"))+panel("Save résumé version",form(token,"snapshot",field("Version name","name"),"Save version"))+versions+disclosure("Clear profile",form(token,"clear_profile",check("Confirm deletion of profile and versions","confirm"),"Clear profile"),danger=True)
     if page=="assistant":
         if ident:
             d=r.document(ident)
@@ -281,14 +291,14 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
                 ids=[UUID(k[8:]) for k,v in data.items() if k.startswith("compare_") and v=="yes"]
                 if not 2<=len(ids)<=3: raise HTTPException(400,"Choose two or three opportunities")
                 body="".join(panel(x["label"],f'<p>{E(x["status"])} · {E(x["offered_salary"])} {E(x["salary_currency"])}</p>'+link("applications","Manage",x["id"])) for x in (r.detail(i) for i in ids))
-                return render("<h1>Compare opportunities</h1>"+body,"saved")
+                return render("<h1>Compare opportunities</h1>"+body,"saved",csrf)
             elif action=="match":
                 salary,currency=money(val("salary_max"),val("salary_currency"))
                 return render("<h1>Match evidence</h1>"+panel(val("title"),match_view(profile_of(r),val("title"),val("skills"),val("reviewed")=="yes",semantic=val("semantic")=="yes",preferred=val("preferred"),min_years=val("min_years"),certifications=val("certifications"),geo=val("match_geo") or "unknown",salary_max=salary,currency=currency,period="monthly" if salary is not None else None)),"discover",csrf)
             elif action=="generate":
                 if val("kind") not in KINDS[:-1]: raise ValueError("Invalid kind")
                 text=assistant.generate(profile_of(r),title=val("title"),company=val("company"),achievement=val("achievement"),motivation=val("motivation"))[val("kind")]
-                return render("<h1>Review generated draft</h1>"+panel("Edit before saving",form(csrf,"document",field("Title","title",val("kind"))+f'<input type="hidden" name="kind" value="{E(val("kind"))}">'+area("Content","content",text),"Save text")),"assistant")
+                return render("<h1>Review generated draft</h1>"+panel("Edit before saving",form(csrf,"document",field("Title","title",val("kind"))+f'<input type="hidden" name="kind" value="{E(val("kind"))}">'+area("Content","content",text),"Save text")),"assistant",csrf)
             elif action=="document":
                 doc=r.save_document(val("kind") or "user-document",val("title"),val("content")); target="assistant?id="+str(doc)
             elif action=="edit_document": r.update_document(ident(),val("title"),val("content")); target="assistant?id="+str(ident())

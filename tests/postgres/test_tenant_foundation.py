@@ -507,6 +507,7 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
             assert page.locator(":focus").inner_text()=="Skip to content"
             page.keyboard.press("Enter")
             assert page.locator(":focus").get_attribute("id")=="main"
+            page.locator("summary").filter(has_text="Add a job").click()
             job=page.locator("form").filter(has=page.get_by_role("button",name="Save job",exact=True))
             job.locator('[name=title]').fill("Chromium PG synthetic")
             job.locator('[name=company]').fill("Example")
@@ -543,6 +544,13 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
                     assert not unnamed,(width,name,unnamed)
                     dims=page.evaluate("({scroll:document.documentElement.scrollWidth,width:innerWidth})")
                     assert dims["scroll"]<=dims["width"]+1,(width,name,dims)
+                    if width==390:
+                        nav=page.locator('nav[aria-label="Main navigation"] a')
+                        assert nav.count()==8 and all(nav.nth(i).is_visible() for i in range(8))
+                        assert nav.evaluate_all("(items)=>items.every(e=>e.getBoundingClientRect().height>=44)")
+                    if name=="discover":
+                        assert page.locator(".discovery-tools details:not([open])").count()==3
+                        assert page.get_by_role("button",name="Filter catalog").is_visible()
                     if name in ("dashboard","discover","profile","settings"):
                         page.screenshot(path=str(out/f"{width}-{name}.png"),full_page=True)
             browser.close()

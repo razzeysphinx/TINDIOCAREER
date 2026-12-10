@@ -87,3 +87,6 @@ Reviewed public guidance from:
 - Taste Skill ([repository](https://github.com/Leonxlnx/taste-skill)): design screen-by-screen, keep one coherent system, use purposeful product UI, and verify in a real browser across widths.
 
 These repositories are design references only. No third-party UI code, assets, screenshots, fonts or brand elements were copied into this project. Review licenses separately before any reuse.
+
+## Release refinement
+All eight navigation destinations visible in a two-row mobile grid, 44px minimum targets. Discovery places one filter at the top, collapsible job entry/import/requirements tools before results, clearly scoped filters and quiet deletion controls. Native details/summary requires no scripts. Dashboard has entry points and text-labelled stage counts; grouped tracker uses responsive lanes. Browser QA checks disclosure and mobile navigation.
