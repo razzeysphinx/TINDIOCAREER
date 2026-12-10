@@ -9,3 +9,5 @@ Three new PostgreSQL authenticated workflow tests exercise two synthetic identit
 
 ## Limitations
 This is a JSON test harness, not the existing HTML frontend connected to PostgreSQL. No production OIDC, raw CV processing routes, live discovery/source administration, AI generation, complete export/deletion, binary uploads or notification delivery. Lists bounded to 500 rows; pagination and exact counts beyond the cap remain open. Legacy history tie ordering remains open. Profile snapshots limit uses advisory lock for snapshot creation only; full concurrency/load verification pending. No production migration, cloud provision, public hosting or real data. Next: connect reusable UI/service layer and complete missing repository features, then provider/OIDC and deployment gates. No dual write.
+
+See [POSTGRES_VISUAL.md](POSTGRES_VISUAL.md) for the separate server-rendered PostgreSQL test workspace and remaining parity gaps.

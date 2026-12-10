@@ -414,3 +414,37 @@ def test_workspace_preferences_searches_reminders_and_compare(auth_clients):
     assert a.get("/workspace/dashboard").json()["total"]>=2
     assert a.post("/workspace/jobs",json={"title":"No CSRF","company":"Example","url":"https://example.test/no-csrf"}).status_code==403
     assert a.put("/workspace/settings",json=prefs,headers={**ca,"Origin":"https://evil.invalid"}).status_code==403
+
+
+def test_visual_workspace_forms_and_account_boundaries(auth_clients):
+    import re
+    a,b,key=auth_clients
+    assert a.get("/ui/dashboard").status_code==401
+    ca=login(a,key).json()["csrf"]; cb=login(b,key,"bob").json()["csrf"]
+    def post(client,csrf,action,**fields):
+        return client.post("/ui/action",data={"csrf":csrf,"action":action,**fields},follow_redirects=False)
+    for page in ("dashboard","discover","saved","applications","profile","assistant","notifications","settings"):
+        response=a.get("/ui/"+page)
+        assert response.status_code==200 and "Synthetic PostgreSQL preview" in response.text
+        assert 'aria-label="Main navigation"' in response.text
+    assert post(a,cb,"job",title="Denied",company="Example",url="https://example.test/denied").status_code==403
+    assert post(a,ca,"profile",skills="sql",skill_weight="55",concept_weight="35",title_weight="10").status_code==303
+    assert post(a,ca,"job",title="<Synthetic visual>",company="Example",url="https://example.test/visual-job",skills="sql").status_code==303
+    assert "&lt;Synthetic visual&gt;" in a.get("/ui/discover?q=visual").text
+    assert "Synthetic visual" not in b.get("/ui/discover?q=visual").text
+    rows=a.get("/workspace/applications").json()
+    ident=next(x["id"] for x in rows if x["title"]=="<Synthetic visual>")
+    assert b.get("/ui/applications?id="+ident).status_code==404
+    assert post(b,cb,"application",id=ident,status="Interested").status_code==404
+    assert post(a,ca,"application",id=ident,status="Applied").status_code==400
+    assert post(a,ca,"application",id=ident,status="Applied",confirm_applied="yes").status_code==303
+    assert post(a,ca,"match",title="Analyst",skills="sql",reviewed="yes").status_code==200
+    draft=post(a,ca,"generate",title="Analyst",company="Example",kind="cover-letter",achievement="Synthetic project")
+    assert draft.status_code==200 and "Synthetic project" in draft.text
+    saved=post(a,ca,"document",title="Visual document",content="Synthetic text")
+    assert saved.status_code==303
+    doc=saved.headers["location"].split("=")[-1]
+    assert a.get("/ui/download/"+doc).text=="Synthetic text"
+    assert b.get("/ui/download/"+doc).status_code==404
+    assert post(a,ca,"delete_document",id=doc,confirm="yes").status_code==303
+    assert a.get("/ui/download/"+doc).status_code==404

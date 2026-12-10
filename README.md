@@ -38,3 +38,5 @@ W05 synthetic migration rehearsal: [scope and reconciliation](docs/W05/MIGRATION
 W05 isolated authentication foundation: [scope and remaining gates](docs/W05/AUTH_FOUNDATION.md). The synthetic harness is not a deployment entry point; existing local app unchanged.
 
 W05 [PostgreSQL workspace integration](docs/W05/POSTGRES_WORKSPACE.md): authenticated synthetic JSON routes; existing HTML app remains local SQLite. No live cutover.
+
+W05 [PostgreSQL visual workspace](docs/W05/POSTGRES_VISUAL.md) in isolated synthetic auth harness; no actual production cutover.

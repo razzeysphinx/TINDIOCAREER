@@ -1,0 +1,202 @@
+"""Server-rendered PostgreSQL workspace, only in synthetic HTTPS test harness."""
+import html
+from contextlib import closing,contextmanager
+from urllib.parse import parse_qs
+from uuid import UUID
+from fastapi import Request,HTTPException
+from fastapi.responses import RedirectResponse,PlainTextResponse
+from starlette.concurrency import run_in_threadpool
+import psycopg
+from .auth_preview import Denied
+from .postgres_preview import tenant_transaction
+from .shell import render_page,NAV
+from .workspace import WORKSPACE_STATUSES,DEFAULT_SETTINGS
+from . import intelligence as ai,assistant
+from .postgres_workspace import validate_profile
+
+E=lambda v:html.escape(str(v if v is not None else ""),quote=True)
+NAV_UI=tuple((key,"/ui/"+key,label,icon) for key,_,label,icon in NAV)
+PAGES={k for k,_,_,_ in NAV_UI}
+KINDS=("cover-letter","recruiter-message","follow-up","interview-prep","user-document")
+FIELDS=("skills","roles","years","education","certifications","not_held","target_roles","excluded","minimum_salary","currency")
+
+def field(label,name,value="",typ="text"):
+    return f'<label>{E(label)}<input name="{E(name)}" type="{typ}" value="{E(value)}"></label>'
+
+def area(label,name,value=""):
+    return f'<label>{E(label)}<textarea name="{E(name)}">{E(value)}</textarea></label>'
+
+def select(label,name,options,value=""):
+    opts="".join(f'<option value="{E(x)}"'+(" selected" if x==value else "")+f'>{E(x)}</option>' for x in options)
+    return f'<label>{E(label)}<select name="{E(name)}">{opts}</select></label>'
+
+def check(label,name,checked=False):
+    return f'<label class="inline-check"><input type="checkbox" name="{E(name)}" value="yes"'+(" checked" if checked else "")+f'> {E(label)}</label>'
+
+def link(page,label,ident=None):
+    suffix=f"?id={E(ident)}" if ident else ""
+    return f'<a class="pill-link" href="/ui/{page}{suffix}">{E(label)}</a>'
+
+def panel(title,content):
+    return f'<section class="panel"><h2>{E(title)}</h2>{content}</section>'
+
+def form(token,action,content,label,ident=None):
+    hidden=f'<input type="hidden" name="csrf" value="{E(token)}"><input type="hidden" name="action" value="{E(action)}">'
+    if ident: hidden+=f'<input type="hidden" name="id" value="{E(ident)}">'
+    return f'<form method="post" action="/ui/action">{hidden}{content}<button type="submit">{E(label)}</button></form>'
+
+def profile_of(r):
+    p=r.read_profile()
+    return validate_profile(p) if p is not None else ai.profile_data()
+
+def application_cards(rows):
+    return "".join(f'<article class="job-card"><h2>{E(x["title"])}</h2><p>{E(x["company"])} · {E(x["status"])}</p>{link("applications","Manage",x["id"])}</article>' for x in rows) or '<p>No saved opportunities yet.</p>'
+
+def match_view(p,title,skills,reviewed=False):
+    result=ai.match(p,ai.job_data(title,required=skills,requirements_reviewed=reviewed))
+    score="Insufficient evidence" if result["score"] is None else str(result["score"])+"% estimated relevance"
+    return f'<p><strong>{E(score)}</strong> · {E(result["tier"])}</p><p>Matched: {E(", ".join(result["matched"]) or "None")}</p><p>Known conflicts: {E("; ".join(result["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(result["unknown"]) or "None recorded")}</p>'
+
+def page_content(r,page,token,ident=None,q=""):
+    if page=="dashboard":
+        d=r.dashboard()
+        stats="".join(f'<div class="stat"><span class="label">{E(k.title())}</span><span class="value">{d[k]}</span></div>' for k in ("saved","applied","interviews","offers","reminders"))
+        return f'<h1>Career workspace</h1><div class="stats">{stats}</div>'+panel("Recent opportunities",application_cards(d["recent"]))
+    if page=="discover":
+        rows=[x for x in r.list_manual_jobs() if not q or q.casefold() in (x["title"]+" "+x["company"]+" "+x["skills"]).casefold()]
+        p=profile_of(r)
+        results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"])+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"}</p>') for x in rows)
+        return '<h1>Discover jobs</h1><div class="notice">Manual imports only. Live provider collection is disabled in this PostgreSQL test workspace.</div>'+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
+    if page=="saved":
+        rows=r.items()
+        options="".join(check(x["title"],"compare_"+str(x["id"])) for x in rows)
+        return '<h1>Saved opportunities</h1>'+application_cards(rows)+panel("Compare two or three",form(token,"compare",options,"Compare selected"))
+    if page=="applications":
+        if not ident: return '<h1>Application tracker</h1>'+application_cards(r.items(True))
+        x=r.detail(ident)
+        fields=select("Status","status",WORKSPACE_STATUSES,x["status"])
+        for k in ("applied_date","follow_up_date","recruiter_name","recruiter_email","offered_salary","salary_currency"):
+            fields+=field(k.replace("_"," ").title(),k,x[k], "date" if k.endswith("_date") else "text")
+        fields+=area("Private notes","notes",x["notes"])+check("Confirm actual manual submission","confirm_applied")
+        events="".join(f'<p>{E(e["new_status"])} · {E(e["created_at"])} · {E(e["detail"])}</p>' for e in r.history(ident))
+        original=f'<a href="{E(x["apply_url"])}" target="_blank" rel="noopener noreferrer">Open original listing manually</a>' if x["apply_url"] else '<p>Provider listing unavailable.</p>'
+        return f'<h1>{E(x["label"])}</h1>'+original+panel("Application details",form(token,"application",fields,"Save application details",ident))+panel("Status history",events)+panel("Remove opportunity",form(token,"delete_application",check("Confirm permanent removal of application and linked documents","confirm"),"Delete opportunity",ident))
+    if page=="profile":
+        p=profile_of(r)
+        fields=""
+        for k in FIELDS:
+            value=p[k]
+            fields+=field(k.replace("_"," ").title(),k,", ".join(value) if isinstance(value,list) else value)
+        for i,k in enumerate(("skill_weight","concept_weight","title_weight")): fields+=field(k.replace("_"," ").title(),k,p["weights"][i])
+        versions="".join(panel(x["name"],form(token,"restore",check("Confirm replace current profile","confirm"),"Restore version",x["id"])+form(token,"delete_snapshot",check("Confirm delete version","confirm"),"Delete version",x["id"])) for x in r.snapshots())
+        return '<h1>Professional profile</h1><p>Confirmed structured information only. Raw résumé upload is not connected to this test workspace.</p>'+panel("Confirmed profile",form(token,"profile",fields,"Confirm profile"))+panel("Save résumé version",form(token,"snapshot",field("Version name","name"),"Save version"))+versions+panel("Clear profile",form(token,"clear_profile",check("Confirm deletion of profile and versions","confirm"),"Clear profile"))
+    if page=="assistant":
+        if ident:
+            d=r.document(ident)
+            return f'<h1>{E(d["title"])}</h1>'+panel("Edit document",form(token,"edit_document",field("Title","title",d["title"])+area("Content","content",d["content"]),"Save document",ident))+f'<p><a href="/ui/download/{E(ident)}">Download text</a></p>'+panel("Delete document",form(token,"delete_document",check("Confirm deletion","confirm"),"Delete document",ident))
+        docs="".join(panel(x["title"],link("assistant","Edit document",x["id"])) for x in r.documents())
+        return '<h1>Application assistant</h1><p>Local templates only; no external AI or automated sending.</p>'+panel("Generate a draft",form(token,"generate",field("Job title","title")+field("Company","company")+area("Your real achievement","achievement")+area("Your motivation","motivation")+select("Document type","kind",KINDS[:-1],"cover-letter"),"Generate draft"))+panel("Save text document",form(token,"document",field("Title","title")+area("Content","content"),"Save text"))+docs
+    if page=="notifications":
+        rows=r.reminders()
+        return '<h1>Follow-up reminders</h1>'+("".join(panel(x["label"],f'<p>{E(x["follow_up_date"])} · {E(x["status"])}</p>'+link("applications","Manage",x["id"])) for x in rows) or '<p>No reminders due. Enable reminders in Settings.</p>')
+    if page=="settings":
+        s=r.settings()
+        fields=field("Country","country",s["country"])+select("Work mode","work_mode",("Remote","Hybrid","On-site","Any"),s["work_mode"])+field("Employment types, comma-separated","employment_types",", ".join(s["employment_types"]))+select("Time zone","timezone",("Asia/Manila","UTC","America/New_York","Europe/London","Asia/Singapore","Australia/Sydney"),s["timezone"])+check("Enable follow-up reminders","reminders_enabled",s["reminders_enabled"])+select("Summary preference (delivery disabled)","summary_frequency",("off","daily","weekly"),s["summary_frequency"])+field("Quiet start","quiet_start",s["quiet_start"],"time")+field("Quiet end","quiet_end",s["quiet_end"],"time")
+        searches="".join(panel(x["name"],f'<p>{E(x["query"])} · {E(x["sort_order"])}</p>'+form(token,"delete_search","","Delete search",x["id"])) for x in r.searches())
+        return '<h1>Workspace settings</h1>'+panel("Preferences",form(token,"settings",fields,"Save preferences"))+panel("Save keyword search",form(token,"search",field("Search name","name")+field("Keyword","query"),"Save search"))+searches
+    raise HTTPException(404,"Page not found")
+
+def mount_visual(app,auth_dsn,app_dsn,auth,current):
+    @contextmanager
+    def repo(request,submitted=None):
+        with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
+            service=auth(conn)
+            session=current(request,service)
+            csrf=request.cookies.get("__Host-tc-form")
+            try:
+                service.require_csrf(session,csrf)
+                if submitted is not None: service.require_csrf(session,submitted)
+            except Denied: raise HTTPException(403,"Form session invalid")
+        try:
+            with closing(psycopg.connect(app_dsn,autocommit=True)) as conn:
+                with tenant_transaction(conn,session.user_id) as r: yield r,csrf
+        except LookupError: raise HTTPException(404,"Record not found")
+        except (ValueError,TypeError,psycopg.errors.CheckViolation,psycopg.errors.StringDataRightTruncation): raise HTTPException(400,"Invalid workspace input")
+
+    def render(body,page):
+        return render_page('<div class="notice">Synthetic PostgreSQL preview — not for production or real CVs.</div>'+body,page,navigation=NAV_UI,preview_label="POSTGRESQL TEST · PRIVATE")
+
+    @app.get("/ui")
+    def start(request:Request):
+        with repo(request): return RedirectResponse("/ui/dashboard",303)
+
+    @app.get("/ui/download/{ident}")
+    def download(request:Request,ident:UUID):
+        with repo(request) as (r,_):
+            d=r.document(ident)
+            return PlainTextResponse(d["content"],headers={"Content-Disposition":f'attachment; filename="draft-{ident}.txt"'})
+
+    @app.get("/ui/{page}")
+    def view(request:Request,page:str,id:UUID|None=None,q:str=""):
+        if page not in PAGES or len(q)>100: raise HTTPException(404,"Page not found")
+        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q),page)
+
+    def perform(request,data):
+        action=data.get("action","")
+        val=lambda k:data.get(k,"")
+        def confirmed():
+            if val("confirm")!="yes": raise HTTPException(400,"Confirmation required")
+        def ident(): return UUID(val("id"))
+        target="dashboard"
+        with repo(request,val("csrf")) as (r,csrf):
+            if action=="job":
+                r.add_manual_job(val("title"),val("company"),val("url"),val("location"),val("skills")); target="discover"
+            elif action=="profile":
+                fields={k:val(k) for k in FIELDS}
+                fields["weights"]=[float(val(k)) for k in ("skill_weight","concept_weight","title_weight")]
+                r.confirm_profile(**fields); target="profile"
+            elif action=="snapshot": r.save_snapshot(val("name")); target="profile"
+            elif action=="restore": confirmed(); r.restore_snapshot(ident()); target="profile"
+            elif action=="delete_snapshot": confirmed(); r.delete_snapshot(ident()); target="profile"
+            elif action=="clear_profile": confirmed(); r.clear_profile(); target="profile"
+            elif action=="application":
+                r.update_details(ident(),**{k:val(k) for k in ("status","applied_date","follow_up_date","recruiter_name","recruiter_email","offered_salary","salary_currency","notes")},confirm_applied=val("confirm_applied")=="yes")
+                target="applications?id="+str(ident())
+            elif action=="delete_application": confirmed(); r.delete_application(ident()); target="applications"
+            elif action=="compare":
+                ids=[UUID(k[8:]) for k,v in data.items() if k.startswith("compare_") and v=="yes"]
+                if not 2<=len(ids)<=3: raise HTTPException(400,"Choose two or three opportunities")
+                body="".join(panel(x["label"],f'<p>{E(x["status"])} · {E(x["offered_salary"])} {E(x["salary_currency"])}</p>'+link("applications","Manage",x["id"])) for x in (r.detail(i) for i in ids))
+                return render("<h1>Compare opportunities</h1>"+body,"saved")
+            elif action=="match":
+                return render("<h1>Match evidence</h1>"+panel(val("title"),match_view(profile_of(r),val("title"),val("skills"),val("reviewed")=="yes")),"discover")
+            elif action=="generate":
+                if val("kind") not in KINDS[:-1]: raise ValueError("Invalid kind")
+                text=assistant.generate(profile_of(r),title=val("title"),company=val("company"),achievement=val("achievement"),motivation=val("motivation"))[val("kind")]
+                return render("<h1>Review generated draft</h1>"+panel("Edit before saving",form(csrf,"document",field("Title","title",val("kind"))+area("Content","content",text),"Save text")),"assistant")
+            elif action=="document":
+                doc=r.save_document("user-document",val("title"),val("content")); target="assistant?id="+str(doc)
+            elif action=="edit_document": r.update_document(ident(),val("title"),val("content")); target="assistant?id="+str(ident())
+            elif action=="delete_document": confirmed(); r.delete_document(ident()); target="assistant"
+            elif action=="settings":
+                fields={k:val(k) for k in DEFAULT_SETTINGS if k not in ("employment_types","reminders_enabled")}
+                fields.update(employment_types=[x.strip() for x in val("employment_types").split(",") if x.strip()],reminders_enabled=val("reminders_enabled")=="yes")
+                r.save_settings(fields); target="settings"
+            elif action=="search": r.save_search(name=val("name"),query=val("query")); target="settings"
+            elif action=="delete_search": r.delete_search(ident()); target="settings"
+            else: raise HTTPException(400,"Unknown action")
+        return RedirectResponse("/ui/"+target,303)
+
+    @app.post("/ui/action")
+    async def action(request:Request):
+        if request.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded": raise HTTPException(415,"Form encoding required")
+        buf=bytearray()
+        async for part in request.stream():
+            buf.extend(part)
+            if len(buf)>256000: raise HTTPException(413,"Form too large")
+        try:
+            fields=parse_qs(buf.decode("utf-8"),keep_blank_values=True,max_num_fields=550,strict_parsing=True,errors="strict")
+            if any(len(v)!=1 for v in fields.values()): raise ValueError("Duplicate field")
+            data={k:v[0] for k,v in fields.items()}
+        except (ValueError,UnicodeError): raise HTTPException(400,"Invalid form")
+        return await run_in_threadpool(perform,request,data)

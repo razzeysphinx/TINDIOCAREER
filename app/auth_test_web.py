@@ -40,7 +40,7 @@ def make_test_app(public_key):
             return JSONResponse({"detail":"Origin denied"},status_code=403)
         response=await call_next(request)
         response.headers["Cache-Control"]="no-store"
-        response.headers["Referrer-Policy"]="no-referrer"
+        response.headers["Referrer-Policy"]="same-origin"
         response.headers["X-Content-Type-Options"]="nosniff"
         return response
 
@@ -74,6 +74,7 @@ def make_test_app(public_key):
             raise HTTPException(401,"Login denied")
         r=JSONResponse({"csrf":csrf})
         r.set_cookie(SESSION,raw,max_age=ABSOLUTE_SECONDS,secure=True,httponly=True,samesite="strict",path="/")
+        r.set_cookie("__Host-tc-form",csrf,max_age=ABSOLUTE_SECONDS,secure=True,httponly=True,samesite="strict",path="/")
         r.delete_cookie(LOGIN,secure=True,httponly=True,samesite="lax",path="/")
         return r
 
@@ -83,6 +84,7 @@ def make_test_app(public_key):
             service=auth(conn)
             service.logout(current(request,service,True))
         r=JSONResponse({"signed_out":True})
+        r.delete_cookie("__Host-tc-form",secure=True,httponly=True,samesite="strict",path="/")
         r.delete_cookie(SESSION,secure=True,httponly=True,samesite="strict",path="/")
         return r
 
@@ -116,4 +118,6 @@ def make_test_app(public_key):
         return {"updated":True}
     from .postgres_test_routes import mount_workspace
     mount_workspace(app,AUTH_DSN,APP_DSN,auth,current)
+    from .postgres_visual import mount_visual
+    mount_visual(app,AUTH_DSN,APP_DSN,auth,current)
     return app
