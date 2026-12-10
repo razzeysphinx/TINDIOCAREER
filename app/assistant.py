@@ -46,4 +46,32 @@ Thank you for your time.
 
 Kind regards,
 [Your name]"""
-    return {"cover-letter":cover,"recruiter-message":recruiter,"follow-up":followup}
+    skill_prompts="\n".join(f"- Describe a real project using {_display(skill)}. Explain your own contribution and evidence of the result." for skill in skills[:6])
+    if not skill_prompts: skill_prompts="- Identify relevant skills you can demonstrate truthfully."
+    interview=f"""Interview preparation — {title} at {company}
+
+Research before the interview
+- Verify the job requirements on the original posting and the company's official website.
+- Identify three questions about the role, team and measures of success.
+
+Practice questions (not predictions of employer questions)
+- Tell me about yourself and why this position interests you.
+- Describe a challenging task, your actions and the actual outcome.
+- How do you prioritize competing tasks?
+{skill_prompts}
+
+Prepare STAR examples
+Situation: [your real context]
+Task: [your responsibility]
+Action: [what you personally did]
+Result: [actual outcome; quantify only if verified]
+
+Your example to expand: {achievement or "[Add a real example]"}
+
+Questions to ask
+- What would success look like in the first 90 days?
+- What challenges is the team working on?
+- What are the next steps and expected timeline?
+
+Review before use: do not invent experience, credentials, metrics or employer-specific facts."""
+    return {"cover-letter":cover,"recruiter-message":recruiter,"follow-up":followup,"interview-prep":interview}

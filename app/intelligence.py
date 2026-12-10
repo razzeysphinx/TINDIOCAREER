@@ -138,6 +138,9 @@ def profile_data(skills="",roles="",years="",education="",certifications="",not_
 def setup(db):
     db.execute("""CREATE TABLE IF NOT EXISTS profile_details (
         id INTEGER PRIMARY KEY CHECK(id=1), details TEXT NOT NULL, version INTEGER NOT NULL)""")
+    db.execute("""CREATE TABLE IF NOT EXISTS profile_snapshots (
+        id INTEGER PRIMARY KEY, name TEXT NOT NULL, payload TEXT NOT NULL,
+        created TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
     db.commit()
 
 def read_profile(db):
@@ -164,6 +167,7 @@ def save_profile(db,p):
 def clear_profile(db):
     setup(db)
     with db:
+        db.execute("DELETE FROM profile_snapshots")
         db.execute("DELETE FROM profile_details")
         db.execute("DELETE FROM profile")
 
@@ -270,3 +274,40 @@ def match(p,j):
 def rank_listings(p,rows):
     ranked=[(j,match(p,from_listing(j))) for j in rows]
     return sorted(ranked,key=lambda pair:(bool(pair[1]["conflicts"]),pair[1]["score"] is None,-(pair[1]["score"] or 0),pair[0]["title"].casefold(),pair[0]["guid"]))
+
+
+def profile_snapshots(db):
+    setup(db)
+    return db.execute("SELECT id,name,created FROM profile_snapshots ORDER BY id DESC").fetchall()
+
+def save_snapshot(db,name):
+    name=name.strip()
+    if not name or len(name)>100: raise ValueError("Enter a version name up to 100 characters.")
+    profile=read_profile(db)
+    if not db.execute("SELECT 1 FROM profile WHERE id=1").fetchone():
+        raise ValueError("Confirm your professional profile before saving a version.")
+    with db:
+        if db.execute("SELECT count(*) FROM profile_snapshots").fetchone()[0]>=30:
+            raise ValueError("Keep up to 30 versions; delete an older version first.")
+        cur=db.execute("INSERT INTO profile_snapshots(name,payload) VALUES(?,?)",(name,json.dumps(profile,allow_nan=False)))
+        return cur.lastrowid
+
+def get_snapshot(db,snapshot_id):
+    setup(db)
+    row=db.execute("SELECT * FROM profile_snapshots WHERE id=?",(snapshot_id,)).fetchone()
+    if not row: raise ValueError("Profile version not found.")
+    return row, json.loads(row["payload"])
+
+def restore_snapshot(db,snapshot_id):
+    _,p=get_snapshot(db,snapshot_id)
+    # Revalidate stored fields with the same contract as the normal confirmation form.
+    checked=profile_data(",".join(p["skills"]),",".join(p["roles"]),p["years"],
+        p["education"],",".join(p["certifications"]),",".join(p["not_held"]),
+        ",".join(p["target_roles"]),",".join(p["excluded"]),p["minimum_salary"],p["currency"],p["weights"])
+    save_profile(db,checked)
+
+def delete_snapshot(db,snapshot_id):
+    setup(db)
+    with db:
+        if not db.execute("DELETE FROM profile_snapshots WHERE id=?",(snapshot_id,)).rowcount:
+            raise ValueError("Profile version not found.")

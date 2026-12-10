@@ -275,9 +275,11 @@ def dashboard(db):
       offers=sum(1 for x in rows if x["status"] in ("Offer received","Accepted")),
       reminders=len(due_reminders(db)),recent=rows[:5])
 
+DOCUMENT_KINDS=("cover-letter","recruiter-message","follow-up","interview-prep","user-document")
+
 def save_draft(db,*,application_id=None,kind,title,content):
     setup(db)
-    if kind not in ("cover-letter","recruiter-message","follow-up"): raise ValueError("Invalid document type.")
+    if kind not in DOCUMENT_KINDS: raise ValueError("Invalid document type.")
     if not title.strip() or len(title)>200 or not content.strip() or len(content)>20000: raise ValueError("Draft title or content is invalid.")
     if application_id is not None and not db.execute("SELECT 1 FROM applications WHERE id=?",(application_id,)).fetchone(): raise ValueError("Application not found.")
     t=int(time.time())
@@ -306,3 +308,18 @@ def preference_matches(job,settings):
     normalize=lambda value: " ".join((value or "").casefold().replace("-"," ").split())
     allowed={normalize(value) for value in settings["employment_types"]}
     return not allowed or normalize(job["employment"]) in allowed
+
+
+def update_draft(db,draft_id,*,title,content):
+    setup(db)
+    if not title.strip() or len(title)>200 or not content.strip() or len(content)>20000:
+        raise ValueError("Draft title or content is invalid.")
+    with db:
+        if not db.execute("UPDATE document_drafts SET title=?,content=?,updated=? WHERE id=?",(title.strip(),content,int(time.time()),draft_id)).rowcount:
+            raise ValueError("Draft not found.")
+
+def delete_draft(db,draft_id):
+    setup(db)
+    with db:
+        if not db.execute("DELETE FROM document_drafts WHERE id=?",(draft_id,)).rowcount:
+            raise ValueError("Draft not found.")

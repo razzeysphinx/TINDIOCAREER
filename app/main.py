@@ -7,8 +7,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .core import connect, extract_text, skills_in, split_skills, rank, add_job, canonical_url, STATUSES, MAX_BYTES
 from .discovery_ui import discovery_html
 from .live_ui import live_html
-from .intelligence_ui import profile_html, match_html
-from .workspace_ui import dashboard_html, saved_html, applications_html, application_detail_html, compare_html, settings_html, notifications_html, assistant_html, manual_detail_html
+from .intelligence_ui import profile_html, match_html, versions_html
+from .workspace_ui import dashboard_html, saved_html, applications_html, application_detail_html, compare_html, settings_html, notifications_html, assistant_html, manual_detail_html, draft_editor_html, attachment_html
 from .shell import render_page
 from . import intelligence as ai, live, discovery as discovery_engine, workspace, assistant
 
@@ -184,6 +184,44 @@ def delete_profile(token:str=Form(...),confirm:str=Form("")):
     with closing(connect(DB)) as db: ai.clear_profile(db)
     return RedirectResponse("/profile/advanced",303)
 
+@app.get("/profile/versions",response_class=HTMLResponse)
+def profile_versions():
+    with closing(connect(DB)) as db:
+        return page(versions_html(ai.profile_snapshots(db),E,hidden),"profile")
+
+@app.get("/profile/versions/{snapshot_id}",response_class=HTMLResponse)
+def profile_version(snapshot_id:int):
+    try:
+        with closing(connect(DB)) as db:
+            return page(versions_html(ai.profile_snapshots(db),E,hidden,ai.get_snapshot(db,snapshot_id)),"profile")
+    except ValueError as exc: raise HTTPException(404,str(exc))
+
+@app.post("/profile/versions/save")
+def save_profile_version(token:str=Form(...),name:str=Form(...)):
+    check(token)
+    try:
+        with closing(connect(DB)) as db: ai.save_snapshot(db,name)
+    except ValueError as exc: return error(exc,"profile")
+    return RedirectResponse("/profile/versions",303)
+
+@app.post("/profile/versions/restore")
+def restore_profile_version(token:str=Form(...),snapshot_id:int=Form(...),confirm:str=Form("")):
+    check(token)
+    if confirm!="yes": raise HTTPException(400,"Explicit confirmation required")
+    try:
+        with closing(connect(DB)) as db: ai.restore_snapshot(db,snapshot_id)
+    except ValueError as exc: return error(exc,"profile")
+    return RedirectResponse("/profile/advanced",303)
+
+@app.post("/profile/versions/delete")
+def delete_profile_version(token:str=Form(...),snapshot_id:int=Form(...),confirm:str=Form("")):
+    check(token)
+    if confirm!="yes": raise HTTPException(400,"Explicit confirmation required")
+    try:
+        with closing(connect(DB)) as db: ai.delete_snapshot(db,snapshot_id)
+    except ValueError as exc: return error(exc,"profile")
+    return RedirectResponse("/profile/versions",303)
+
 @app.get("/match",response_class=HTMLResponse)
 def match_view():
     return page(match_html(E,hidden),"assistant")
@@ -313,6 +351,38 @@ def save_document(token:str=Form(...),kind:str=Form(...),title:str=Form(...),con
     except ValueError as exc: return error(exc,"assistant")
     target=f"/assistant?application_id={app_id}" if app_id else "/assistant"
     return RedirectResponse(target,303)
+
+@app.get("/assistant/attach",response_class=HTMLResponse)
+def attach_document(application_id:str=""):
+    try:
+        with closing(connect(DB)) as db:
+            item=workspace.get_application(db,int(application_id)) if application_id else None
+            if application_id and not item: raise HTTPException(404,"Application record not found")
+            return page(attachment_html(item,E,hidden),"assistant")
+    except ValueError: raise HTTPException(400,"Invalid application ID")
+
+@app.get("/assistant/drafts/{draft_id}",response_class=HTMLResponse)
+def edit_document(draft_id:int):
+    with closing(connect(DB)) as db: row=workspace.get_draft(db,draft_id)
+    if not row: raise HTTPException(404,"Draft not found")
+    return page(draft_editor_html(row,E,hidden),"assistant")
+
+@app.post("/assistant/drafts/update")
+def update_document(token:str=Form(...),draft_id:int=Form(...),title:str=Form(...),content:str=Form(...)):
+    check(token)
+    try:
+        with closing(connect(DB)) as db: workspace.update_draft(db,draft_id,title=title,content=content)
+    except ValueError as exc: return error(exc,"assistant")
+    return RedirectResponse(f"/assistant/drafts/{draft_id}",303)
+
+@app.post("/assistant/drafts/delete")
+def delete_document(token:str=Form(...),draft_id:int=Form(...),confirm:str=Form("")):
+    check(token)
+    if confirm!="yes": raise HTTPException(400,"Explicit confirmation required")
+    try:
+        with closing(connect(DB)) as db: workspace.delete_draft(db,draft_id)
+    except ValueError as exc: return error(exc,"assistant")
+    return RedirectResponse("/assistant",303)
 
 @app.get("/assistant/download/{draft_id}")
 def download_document(draft_id:int):

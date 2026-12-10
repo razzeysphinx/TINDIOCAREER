@@ -88,7 +88,7 @@ def application_detail_html(item,history,drafts,E,hidden):
     options="".join(f'<option value="{E(s)}"{" selected" if s==item["status"] else ""}>{E(s)}</option>' for s in WORKSPACE_STATUSES)
     apply=f'<a class="button" href="{E(item["apply_url"])}" target="_blank" rel="noopener noreferrer">Open original application page ↗</a>' if item["apply_url"] else '<span class="badge warn">Original listing unavailable or expired. Check your saved source independently.</span>'
     timeline="".join(f'<div class="list-row"><div><strong>{E(x["new_status"])}</strong><br><small>{E(x["detail"] or "Status updated")} · {E(x["created"])}</small></div></div>' for x in history)
-    documents="".join(f'<div class="list-row"><div><strong>{E(x["title"])}</strong><br><small>{E(x["kind"])}</small></div><a class="pill-link" href="/assistant/download/{x["id"]}">Download .txt</a></div>' for x in drafts)
+    documents="".join(f'<div class="list-row"><div><strong>{E(x["title"])}</strong><br><small>{E(x["kind"])}</small></div><div class="actions"><a class="pill-link" href="/assistant/drafts/{x["id"]}">Edit</a><a class="pill-link" href="/assistant/download/{x["id"]}">Download .txt</a></div></div>' for x in drafts)
     title=E(item["title"])
     return _head("APPLICATION RECORD",title,f'{E(item["company"])} · {E(item["source_name"])}',apply)+f"""
 <div class="split"><section class="panel"><h2>Application details</h2>
@@ -101,7 +101,7 @@ def application_detail_html(item,history,drafts,E,hidden):
 <div class="divider"></div><h3>Source and opportunity</h3><p>{E(item["location"])} · {E(item["salary"] or "Salary not disclosed")}</p><p>{E(item["employment"] or "Employment type not disclosed")} · {E(item["geo"])}</p><p class="muted">Opening the employer's page does not change this application status. Confirm submission separately after you apply.</p>
 </section><div>
 <section class="panel"><p class="eyebrow">STATUS HISTORY</p><h2>Activity</h2>{timeline or '<p class="muted">No history yet.</p>'}</section>
-<section class="panel"><p class="eyebrow">APPLICATION DOCUMENTS</p><h2>Saved drafts</h2>{documents or '<p class="muted">No saved drafts for this record.</p>'}<a class="button secondary" href="/assistant?application_id={item["application_id"]}">Prepare application documents</a></section>
+<section class="panel"><p class="eyebrow">APPLICATION DOCUMENTS</p><h2>Saved drafts and text documents</h2>{documents or '<p class="muted">No saved drafts for this record.</p>'}<div class="actions"><a class="button secondary" href="/assistant?application_id={item["application_id"]}">Prepare application documents</a><a class="pill-link" href="/assistant/attach?application_id={item["application_id"]}">Attach text document</a></div></section>
 <section class="panel"><form method="post" action="/saved/remove">{hidden()}<input type="hidden" name="saved_id" value="{item["saved_id"]}"><label class="inline-check"><input type="checkbox" name="confirm" value="yes" required> Confirm permanent removal</label><button class="danger">Delete this saved record</button></form><small>Deletes this record, its status history and linked drafts. This does not affect the original job source.</small></section>
 </div></div>"""
 
@@ -152,10 +152,10 @@ def notifications_html(reminders,settings,E):
 def assistant_html(profile,drafts,E,hidden,generated=None,application=None):
     output=[]
     for kind,content in (generated or {}).items():
-        label={"cover-letter":"Cover letter","recruiter-message":"Recruiter message","follow-up":"Follow-up email"}[kind]
+        label={"cover-letter":"Cover letter","recruiter-message":"Recruiter message","follow-up":"Follow-up email","interview-prep":"Interview preparation"}[kind]
         app_id=str(application["application_id"] if application else "")
         output.append(f'<section class="panel"><h2>{label}</h2><form method="post" action="/assistant/save">{hidden()}<input type="hidden" name="kind" value="{kind}"><input type="hidden" name="application_id" value="{app_id}">{_field(E,"Draft title","title",label+" draft")}<label>Editable draft<textarea name="content" rows="12">{E(content)}</textarea></label><button>Save draft</button></form></section>')
-    saved="".join(f'<div class="list-row"><div><strong>{E(x["title"])}</strong><br><small>{E(x["kind"])}</small></div><a class="pill-link" href="/assistant/download/{x["id"]}">Download .txt</a></div>' for x in drafts)
+    saved="".join(f'<div class="list-row"><div><strong>{E(x["title"])}</strong><br><small>{E(x["kind"])}</small></div><div class="actions"><a class="pill-link" href="/assistant/drafts/{x["id"]}">Edit</a><a class="pill-link" href="/assistant/download/{x["id"]}">Download .txt</a></div></div>' for x in drafts)
     app_id=str(application["application_id"] if application else "")
     title=application["title"] if application else ""
     company=application["company"] if application else ""
@@ -165,8 +165,25 @@ def assistant_html(profile,drafts,E,hidden,generated=None,application=None):
 <div class="form-grid">{_field(E,"Job title","title",title)}{_field(E,"Company","company",company)}<label>Writing tone<select name="tone"><option value="professional">Professional</option><option value="warm">Warm</option><option value="concise">Concise</option></select></label></div>
 {_area(E,"Your own relevant achievement or example (optional)","achievement","",True)}{_area(E,"Why this role interests you (optional)","motivation","",True)}
 <p class="muted">Only confirmed skills, roles and experience are used from your profile. Your achievement and motivation are inserted as you provide them.</p><button>Generate editable drafts</button></form></section>
-{"".join(output)}<section class="panel"><h2>Saved application documents</h2>{saved or '<p class="muted">No saved documents yet.</p>'}</section>"""
+{"".join(output)}<section class="panel"><h2>Saved application documents</h2>{saved or '<p class="muted">No saved documents yet.</p>'}<a class="pill-link" href="/assistant/attach?application_id={app_id}">Add a text document</a></section>"""
 
 def manual_detail_html(job,matching,E,hidden):
     score=f'<span class="score">{matching["score"]}% estimated relevance</span>' if matching and matching["score"] is not None else '<span class="muted">No relevance score available</span>'
     return _head("MANUAL JOB","Job details",f'{E(job["company"])} · {E(job["location"])}')+f'<section class="panel"><h2>{E(job["title"])}</h2><p>{score}</p><p>Skills entered: {E(job["skills"] or "Not provided")}</p><a class="button secondary" href="{E(job["url"])}" target="_blank" rel="noopener noreferrer">Open original job page ↗</a><form method="post" action="/saved/manual">{hidden()}<input type="hidden" name="job_id" value="{job["id"]}"><button>Save to opportunities</button></form></section>'
+
+
+def draft_editor_html(row,E,hidden):
+    ident=row["id"]
+    return _head("DOCUMENTS","Edit saved document","Review and edit your own draft. Nothing is sent automatically.")+f"""
+<section class="panel"><form method="post" action="/assistant/drafts/update">{hidden()}<input type="hidden" name="draft_id" value="{ident}">
+{_field(E,"Title","title",row["title"])}<label>Document content<textarea name="content" rows="16" maxlength="20000" required>{E(row["content"])}</textarea></label><button>Save changes</button></form>
+<div class="actions"><a class="pill-link" href="/assistant/download/{ident}">Download .txt</a><a class="pill-link" href="/assistant">All documents</a></div></section>
+<section class="panel"><form method="post" action="/assistant/drafts/delete">{hidden()}<input type="hidden" name="draft_id" value="{ident}"><label class="inline-check"><input type="checkbox" name="confirm" value="yes" required> Permanently delete this document</label><button class="danger">Delete document</button></form></section>"""
+
+def attachment_html(application,E,hidden):
+    app_id=application["application_id"] if application else ""
+    context=E(application["label"]) if application else "General document library"
+    return _head("DOCUMENTS","Add a text document",context)+f"""
+<section class="panel"><p class="notice">Synthetic text only in this local preview. Paste your own text; binary files and original résumé storage remain disabled until secure upload storage is ready.</p>
+<form method="post" action="/assistant/save">{hidden()}<input type="hidden" name="kind" value="user-document"><input type="hidden" name="application_id" value="{app_id}">
+<label>Document title<input name="title" maxlength="200" required></label><label>Document content<textarea name="content" rows="14" maxlength="20000" required></textarea></label><button>Save text document</button></form></section>"""

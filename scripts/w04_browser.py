@@ -12,7 +12,7 @@ from playwright.sync_api import sync_playwright
 BASE="http://127.0.0.1:8765"
 PAGES=["/","/discover/live","/saved","/applications","/applications?view=board",
        "/applications/1","/compare?ids=1,2","/profile/advanced","/match","/assistant",
-       "/notifications","/settings"]
+       "/notifications","/settings","/profile/versions","/assistant/attach","/profile/versions/1","/assistant/drafts/1"]
 
 def main():
     output=Path("browser-artifacts"); output.mkdir(exist_ok=True)
@@ -54,6 +54,18 @@ def main():
                 page.locator('input[name=confirm_applied]').check()
                 page.get_by_role("button",name="Save application details").click()
                 assert page.locator('select[name=status]').input_value()=="Applied"
+                page.goto(BASE+"/profile/advanced")
+                page.locator('textarea[name=skills]').fill("sql,excel")
+                page.locator('form[action="/profile/confirm"]').get_by_role("button").click()
+                page.goto(BASE+"/profile/versions")
+                page.locator('input[name=name]').fill("Synthetic profile")
+                page.get_by_role("button",name="Save profile version").click()
+                assert page.get_by_text("Synthetic profile",exact=True).is_visible()
+                page.goto(BASE+"/assistant/attach?application_id=1")
+                page.locator('input[name=title]').fill("Synthetic notes")
+                page.locator('textarea[name=content]').fill("Example interview notes")
+                page.get_by_role("button",name="Save text document").click()
+                assert page.get_by_text("Synthetic notes",exact=True).is_visible()
                 for width in [390,768,1024,1440]:
                     page.set_viewport_size({"width":width,"height":900})
                     for index,path in enumerate(PAGES):
@@ -63,10 +75,10 @@ def main():
                         assert page.locator("nav[aria-label='Main navigation']").count()==1
                         dimensions=page.evaluate("({scroll:document.documentElement.scrollWidth,viewport:innerWidth})")
                         assert dimensions["scroll"]<=dimensions["viewport"]+1,(width,path,dimensions)
-                        if path in ("/","/discover/live","/applications?view=board","/profile/advanced","/settings"):
+                        if path in ("/","/discover/live","/applications?view=board","/profile/advanced","/settings","/profile/versions","/assistant/drafts/1"):
                             page.screenshot(path=str(output/f"{width}-{index}.png"),full_page=True)
                 browser.close()
-            print("W04 browser smoke passed: 12 routes at 4 widths, keyboard skip link, manual import, comparison and confirmed application.")
+            print("W04 browser smoke passed: 16 routes at 4 widths, keyboard skip link, manual import, comparison and confirmed application.")
         finally:
             server.terminate()
             server.wait(timeout=15)

@@ -18,11 +18,11 @@ Date: 2026-12-10. Branch: main. Local single-user preview only. No public deploy
 Tables added: saved_opportunities, applications, application_events, document_drafts, saved_searches, workspace_settings. Existing jobs, profile, profile_details, discovery_jobs, discovery_tracker remain in place. This is a local SQLite additive migration; no Neon/PostgreSQL migration and no production multi-tenant schema. Live opportunity records store only a SHA-256 provider reference and user-authored label in the W04 workspace. Active listing fields are resolved from the existing policy-controlled W02 cache. After expiry/revocation, the provider fields and apply link are not available in the W04 record; the user's label and application notes remain.
 
 ## Honest limitations / incomplete W04 acceptance
-- The writing helper is deterministic and local, not an LLM-powered AI assistant. It uses only confirmed skills, roles, experience and user-entered text; it does not generate interview packs, ATS résumé rewrites or job-specific qualification analysis beyond W03.
+- The writing helper is deterministic and local, not an LLM-powered AI assistant. It uses only confirmed skills, roles, experience and user-entered text; it now includes deterministic interview preparation prompts; ATS résumé rewrites and external AI remain deferred.
 - Notifications are local follow-up reminders only. No email/Telegram sending, saved-search alerts, daily/weekly digest scheduler, notification deduplication or immediate high-match alerts.
 - Follow-up dates now use the configured time zone; quiet hours and digest frequency are not yet enforced by a scheduler.
 - Saved country/work-mode/employment preferences can be applied explicitly in discovery. The current Himalayas adapter is still Philippines-scoped and remote-only; other countries and non-remote modes are not supported by that source.
-- No multiple résumé versions, attachments, duplicate application detection, analytics suite, account login, tenant isolation or cloud sync.
+- Named structured résumé/profile snapshots and application-linked editable text documents are supported. Raw résumé file storage, binary attachments, cross-source duplicate detection, analytics suite, account login, tenant isolation and cloud sync remain outstanding.
 - The current provider returns title/company/categories and structured fields, not full job descriptions. No missing description or requirement is invented.
 - Existing legacy W02 tracker controls remain visible temporarily for backwards compatibility; the unified W04 tracker is the primary workspace.
 - Automated real Chromium browser tests and screenshot capture passed at four widths; manual screenshot review, screen-reader audit, measured contrast, and Edge-specific testing remain outstanding.
@@ -55,3 +55,6 @@ Explicit Use saved preferences applies supported source-specific country, employ
 
 ### Notification delivery decision
 Keep local reminders operational. Future outbound delivery requires explicit opt-in per channel, a durable outbox with unique event keys, timezone-aware quiet hours, digest grouping, retry limits and unsubscribe controls. No provider credentials, paid services, background processes or real résumé data are authorized in this increment. External AI and delivery are deferred until privacy and provider decisions are made.
+
+### Profile and document completion increment
+Prior checkpoint 01ea0b4 verified: 66 tests, Chromium 12 routes at 4 widths, run https://github.com/razzeysphinx/TINDIOCAREER/actions/runs/48554226746. This increment adds explicit named profile snapshots (up to 30), review/restore/delete, snapshot removal on profile clear, editable application-linked text documents, explicit document deletion, and local interview-preparation templates. Raw CV files and binary uploads remain intentionally disabled; stored confirmed profile snapshots and text are unencrypted and for synthetic data only. No external AI or outbound delivery. Browser and backend verification required on the new commit.
