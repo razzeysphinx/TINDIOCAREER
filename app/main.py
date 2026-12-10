@@ -141,5 +141,5 @@ def score_match(token:str=Form(...),title:str=Form(...),required:str=Form(''),pr
     try:
         j=ai.job_data(title,required=required,preferred=preferred,min_years=min_years,certifications=certifications,geo=geo,requirements_reviewed=reviewed=='yes')
         with closing(connect(DB)) as db: result=ai.match(ai.read_profile(db),j)
-        return page(match_html(E,hidden,result=result,title=title))
+        return page(match_html(E,hidden,result=result,title=title,confirmed=j))
     except ValueError as exc: return error(exc)

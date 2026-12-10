@@ -65,7 +65,7 @@ NEG=re.compile(r"\b(?:no|not|without|never|lack(?:s|ing)?|unfamiliar with|learni
 # This is intentionally a conservative, line/clause-based negation heuristic.
 def _mentions(text, pattern, aliases):
     found=set()
-    for part in re.split(r"[\n;.!?](?=\s|$)|\bbut\b",text[:100000],flags=re.I):
+    for part in re.split(r"[\n;]|[.!?](?=\s|$)|\bbut\b",text[:100000],flags=re.I):
         for m in pattern.finditer(part):
             prefix=part[max(0,m.start()-80):m.start()]
             if NEG.search(prefix): continue

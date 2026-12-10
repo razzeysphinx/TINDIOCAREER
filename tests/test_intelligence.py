@@ -94,6 +94,7 @@ def test_profile_ui_review_then_save(tmp_path,monkeypatch):
     assert "data analyst" in c.get("/profile/advanced").text
     result=c.post("/match/score",data={"token":t,"title":"Reporting analyst","required":"sql,python","min_years":"6","reviewed":"yes"})
     assert "Confirmed total experience below stated minimum" in result.text
+    assert "python, sql</textarea>" in result.text and 'name="min_years" value="6.0"' in result.text
     assert c.post("/profile/clear",data={"token":t}).status_code==400
     c.post("/profile/clear",data={"token":t,"confirm":"yes"})
     db=connect(path); assert ai.read_profile(db)["skills"]==[]; db.close()
@@ -106,3 +107,6 @@ def test_live_list_relevance_no_auto_apply(tmp_path,monkeypatch):
     live.sync(db,request=lambda *_:(200,None,{"jobs":[item]})); db.close()
     page=TestClient(main.app).get("/discover/live").text
     assert "estimated relevance" in page and "Full mandatory requirements not reviewed" in page and "Apply manually" in page
+
+def test_negation_does_not_bleed_across_lines():
+    assert ai.detected_skills("No JavaScript\nPython;SQL")==["python","sql"]
