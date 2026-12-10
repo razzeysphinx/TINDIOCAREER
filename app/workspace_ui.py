@@ -11,7 +11,11 @@ def _area(E,label,name,value="",full=False):
     return f'<label{cls}>{E(label)}<textarea name="{name}">{E(value)}</textarea></label>'
 
 def _options(values,selected):
-    return "".join(f'<option value="{v}"{" selected" if v==selected else ""}>{v}</option>' for v in values)
+    parts=[]
+    for value in values:
+        attr=" selected" if value==selected else ""
+        parts.append(f'<option value="{value}"{attr}>{value}</option>')
+    return "".join(parts)
 
 def _head(kicker,title,description,actions=""):
     return f'<div class="page-head"><div><p class="eyebrow">{kicker}</p><h1>{title}</h1><p>{description}</p></div><div class="actions">{actions}</div></div>'
@@ -23,43 +27,42 @@ def _status(E,status):
 def _job_title(E,item):
     return f'<div class="job-title">{E(item["title"])}</div><div class="meta">{E(item["company"])} · {E(item["source_name"])}</div>'
 
-def dashboard_html(stats,settings,health,profile,E,hidden):
-    completeness=sum(bool(x) for x in (profile.get("skills"),profile.get("roles"),profile.get("years") is not None,profile.get("target_roles")))
-    pct=round(completeness/4*100)
-    recent="".join(f'<div class="list-row"><div>{_job_title(E,x)}<small>{E(x["status"])} · {E(x["follow_up_date"] or "No follow-up scheduled")}</small></div><a class="pill-link" href="/applications/{x["application_id"]}">Open</a></div>' for x in stats["recent"])
+def dashboard_html(stats,health,profile,E,hidden):
+    count=sum(bool(x) for x in (profile.get("skills"),profile.get("roles"),profile.get("years") is not None,profile.get("target_roles")))
+    pct=round(count/4*100)
+    recent=[]
+    for x in stats["recent"]:
+        recent.append(f'<div class="list-row"><div>{_job_title(E,x)}<small>{E(x["status"])} · {E(x["follow_up_date"] or "No follow-up scheduled")}</small></div><a class="pill-link" href="/applications/{x["application_id"]}">Open</a></div>')
     source_state=E(health.get("health","unknown"))
-    source_notice="Live listings are hidden unless the local provider policy is enabled and the data is fresh." if health.get("suspended") else "The live connector is opt-in. No background sync is running."
+    notice="Live listings are hidden while the source is suspended." if health.get("suspended") else "The connector is opt-in; no background sync is running."
+    body="".join(recent) or '<div class="empty"><h3>Your workspace is ready</h3><p>Discover an approved listing or add a job you found manually.</p><a class="button" href="/discover/live">Explore opportunities</a></div>'
     return _head("OVERVIEW","Your career workspace","A clear view of the opportunities you are considering and the applications you are managing.",'<a class="button" href="/discover/live">Discover jobs</a>')+f"""
 <div class="stats">
- <div class="stat"><span class="label">Saved opportunities</span><span class="value">{stats["saved"]}</span><span class="label">Ready to explore</span></div>
- <div class="stat"><span class="label">Applications in progress</span><span class="value">{stats["applied"]}</span><span class="label">Submitted or beyond</span></div>
- <div class="stat"><span class="label">Interviews</span><span class="value">{stats["interviews"]}</span><span class="label">Scheduled or assessment</span></div>
- <div class="stat"><span class="label">Offers</span><span class="value">{stats["offers"]}</span><span class="label">Received or accepted</span></div>
+<div class="stat"><span class="label">Saved opportunities</span><span class="value">{stats["saved"]}</span><span class="label">Ready to explore</span></div>
+<div class="stat"><span class="label">Applications in progress</span><span class="value">{stats["applied"]}</span><span class="label">Submitted or beyond</span></div>
+<div class="stat"><span class="label">Interviews</span><span class="value">{stats["interviews"]}</span><span class="label">Scheduled or assessment</span></div>
+<div class="stat"><span class="label">Offers</span><span class="value">{stats["offers"]}</span><span class="label">Received or accepted</span></div>
 </div>
-<div class="split">
- <section class="panel"><p class="eyebrow">YOUR PIPELINE</p><h2>Recent opportunities</h2>
-  {recent or '<div class="empty"><h3>Your workspace is ready</h3><p>Discover jobs from an approved source or add a job you found manually.</p><a class="button" href="/discover/live">Explore opportunities</a></div>'}
-  <div class="actions"><a class="pill-link" href="/saved">View saved jobs</a><a class="pill-link" href="/applications">Open application tracker</a></div>
- </section>
- <div>
-  <section class="panel"><p class="eyebrow">PROFILE READINESS</p><h2>Professional profile</h2><div class="score">{pct}% profile details confirmed</div><div style="height:8px;background:#eaf1ed;border-radius:5px;margin:10px 0 14px"><div style="height:8px;width:{pct}%;background:#145944;border-radius:5px"></div></div><p class="muted">Confirm your skills, past roles, experience and target roles to improve relevance ranking.</p><a class="button secondary" href="/profile/advanced">Review profile</a></section>
-  <section class="panel"><p class="eyebrow">SOURCE STATUS</p><h2>Himalayas connector</h2><p>{source_state}</p><p class="muted">{E(source_notice)}</p><a class="pill-link" href="/discover/live">Open discovery</a></section>
-  <section class="panel"><p class="eyebrow">FOLLOW-UP REMINDERS</p><h2>{stats["reminders"]} reminders due soon</h2><p class="muted">In-app reminders are opt-in. Email and Telegram delivery are not connected in this release.</p><a class="pill-link" href="/notifications">Review reminders</a></section>
- </div>
-</div>
+<div class="split"><section class="panel"><p class="eyebrow">YOUR PIPELINE</p><h2>Recent opportunities</h2>{body}
+<div class="actions"><a class="pill-link" href="/saved">View saved jobs</a><a class="pill-link" href="/applications">Open tracker</a></div></section>
+<div>
+<section class="panel"><p class="eyebrow">PROFILE READINESS</p><h2>Professional profile</h2><div class="score">{pct}% profile details confirmed</div><div style="height:8px;background:#eaf1ed;border-radius:5px;margin:10px 0 14px"><div style="height:8px;width:{pct}%;background:#145944;border-radius:5px"></div></div><p class="muted">Confirm your skills, past roles, experience and target roles to improve relevance ranking.</p><a class="button secondary" href="/profile/advanced">Review profile</a></section>
+<section class="panel"><p class="eyebrow">SOURCE STATUS</p><h2>Himalayas connector</h2><p>{source_state}</p><p class="muted">{E(notice)}</p><a class="pill-link" href="/discover/live">Open discovery</a></section>
+<section class="panel"><p class="eyebrow">FOLLOW-UP REMINDERS</p><h2>{stats["reminders"]} reminders due soon</h2><p class="muted">In-app reminders are opt-in. Email and Telegram delivery are not connected.</p><a class="pill-link" href="/notifications">Review reminders</a></section>
+</div></div>
 <details class="panel"><summary><strong>Add a job you found manually</strong> <span class="muted">— no automated collection required</span></summary>
-<form method="post" action="/jobs" class="form-grid">{hidden()} {_field(E,"Job title","title")} {_field(E,"Company","company")} {_field(E,"Location","location")} {_field(E,"Original HTTPS job link","url","", "url",True)} {_field(E,"Skills explicitly listed (comma-separated)","skills","", "text",True)}<div class="field-full"><button>Save manual job</button></div></form></details>
-"""
+<form method="post" action="/jobs" class="form-grid">{hidden()} {_field(E,"Job title","title")} {_field(E,"Company","company")} {_field(E,"Location","location")} {_field(E,"Original HTTPS job link","url","","url",True)} {_field(E,"Skills explicitly listed (comma-separated)","skills","","text",True)}<div class="field-full"><button>Save manual job</button></div></form></details>"""
 
 def saved_html(items,E,hidden):
     cards=[]
     for x in items:
         available=f'<a class="pill-link" href="{E(x["apply_url"])}" target="_blank" rel="noopener noreferrer">Open original listing</a>' if x["apply_url"] else '<span class="badge warn">Source listing unavailable or expired</span>'
         score=f'<span class="score">{x["match"]["score"]}% relevance estimate</span>' if x["match"] and x["match"]["score"] is not None else '<span class="meta">No relevance score available</span>'
-        cards.append(f'<article class="job-card"><div class="toolbar"><label class="inline-check"><input type="checkbox" name="ids" value="{x["saved_id"]}"> Select to compare</label>{_status(E,x["status"])}</div>{_job_title(E,x)}<p class="meta">{E(x["location"])} · {E(x["salary"] or "Salary not disclosed")}</p><p>{score}</p><div class="actions"><a class="pill-link" href="/applications/{x["application_id"]}">Manage application</a>{available}</div><div class="toolbar"><form method="post" action="/saved/remove" class="inline">{hidden()}<input type="hidden" name="saved_id" value="{x["saved_id"]}"><label class="inline-check"><input type="checkbox" name="confirm" value="yes" required> Confirm removal</label><button class="small danger" type="submit">Remove</button></form></div></article>')
+        cards.append(f'<article class="job-card"><div class="toolbar"><label class="inline-check"><input type="checkbox" name="ids" value="{x["saved_id"]}"> Select to compare</label>{_status(E,x["status"])}</div>{_job_title(E,x)}<p class="meta">{E(x["location"])} · {E(x["salary"] or "Salary not disclosed")}</p><p>{score}</p><div class="actions"><a class="pill-link" href="/applications/{x["application_id"]}">Manage application</a>{available}</div></article>')
     if cards:
-        body=f'<form method="post" action="/compare">{hidden()}<div class="toolbar"><span class="muted">{len(items)} saved opportunities</span><button class="small" type="submit">Compare selected</button></div>{"".join(cards)}</form>'
-    else: body='<div class="empty"><h2>No saved opportunities yet</h2><p>Save an opportunity from live discovery or add a job manually from your dashboard.</p><a class="button" href="/discover/live">Discover jobs</a></div>'
+        body=f'<form method="post" action="/compare">{hidden()}<div class="toolbar"><span class="muted">{len(items)} saved opportunities</span><button class="small">Compare selected</button></div>{"".join(cards)}</form>'
+    else:
+        body='<div class="empty"><h2>No saved opportunities yet</h2><p>Save an opportunity from live discovery or add a job manually from your dashboard.</p><a class="button" href="/discover/live">Discover jobs</a></div>'
     return _head("SAVED","Saved opportunities","Keep promising roles in one place. Compare up to three saved opportunities.",'<a class="button secondary" href="/discover/live">Find more jobs</a>')+body
 
 def applications_html(items,E,view="list"):
@@ -103,11 +106,16 @@ def application_detail_html(item,history,drafts,E,hidden):
 </div></div>"""
 
 def compare_html(items,E):
-    if not items: return _head("COMPARE","Compare opportunities","Select two or three saved opportunities.")+'<div class="empty">No valid comparison choices. Return to <a href="/saved">Saved jobs</a>.</div>'
+    if not items:
+        return _head("COMPARE","Compare opportunities","Select two or three saved opportunities.")+'<div class="empty">No valid comparison choices. Return to <a href="/saved">Saved jobs</a>.</div>'
     rows=[]
     for label,key,fallback in (("Opportunity","title",""),("Company","company",""),("Location","location","Unknown"),("Salary","salary","Not disclosed"),("Employment type","employment","Unknown"),("Source","source_name",""),("Status","status","")):
-        rows.append(f'<tr><th>{label}</th>{"".join(f"<td>{E(x[key] or fallback)}</td>" for x in items)}</tr>')
-    rows.append(f'<tr><th>Manage</th>{"".join(f"<td><a class=pill-link href=/applications/{x[\"application_id\"]}>Open record</a></td>" for x in items)}</tr>')
+        cells="".join(f'<td>{E(x[key] or fallback)}</td>' for x in items)
+        rows.append(f'<tr><th>{label}</th>{cells}</tr>')
+    manage=[]
+    for x in items:
+        manage.append(f'<td><a class="pill-link" href="/applications/{x["application_id"]}">Open record</a></td>')
+    rows.append(f'<tr><th>Manage</th>{"".join(manage)}</tr>')
     headers="".join(f"<th>Option {i+1}</th>" for i in range(len(items)))
     return _head("COMPARE","Compare opportunities","Compare saved roles using the information currently available.")+f'<div class="table-wrap"><table><thead><tr><th>Criteria</th>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div><p class="muted">A comparison is not a qualification decision. Unknown information remains unknown; verify details on the original listing.</p>'
 
@@ -131,18 +139,20 @@ def notifications_html(reminders,settings,E):
     body="".join(cards) if cards else '<div class="empty"><h2>No reminders due</h2><p>Enable in-app reminders in Settings and add a follow-up date to an application.</p><a class="button secondary" href="/settings">Notification settings</a></div>'
     return _head("REMINDERS","Follow-up reminders","A quiet, local view of the next actions you have scheduled.")+body+f'<p class="muted">Reminder preference: {"enabled" if settings["reminders_enabled"] else "disabled"} · Time zone: {E(settings["timezone"])}. Email and Telegram delivery are not connected.</p>'
 
-def assistant_html(profile,drafts,E,hidden,generated=None,application_id=None):
+def assistant_html(profile,drafts,E,hidden,generated=None,application=None):
     output=[]
     for kind,content in (generated or {}).items():
         label={"cover-letter":"Cover letter","recruiter-message":"Recruiter message","follow-up":"Follow-up email"}[kind]
-        app_id=str(application_id or "")
+        app_id=str(application["application_id"] if application else "")
         output.append(f'<section class="panel"><h2>{label}</h2><form method="post" action="/assistant/save">{hidden()}<input type="hidden" name="kind" value="{kind}"><input type="hidden" name="application_id" value="{app_id}">{_field(E,"Draft title","title",label+" draft")}<label>Editable draft<textarea name="content" rows="12">{E(content)}</textarea></label><button>Save draft</button></form></section>')
     saved="".join(f'<div class="list-row"><div><strong>{E(x["title"])}</strong><br><small>{E(x["kind"])}</small></div><a class="pill-link" href="/assistant/download/{x["id"]}">Download .txt</a></div>' for x in drafts)
-    app_id=str(application_id or "")
+    app_id=str(application["application_id"] if application else "")
+    title=application["title"] if application else ""
+    company=application["company"] if application else ""
     return _head("APPLICATION ASSISTANT","Prepare your application","Create editable, truthful starting drafts from your confirmed profile and the details you provide.")+f"""
 <section class="panel"><div class="notice">Local template-based writing assistant. It does not call an external AI service. Review every statement before using it; no application is sent.</div>
 <form method="post" action="/assistant/generate">{hidden()}<input type="hidden" name="application_id" value="{app_id}">
-<div class="form-grid">{_field(E,"Job title","title")}{_field(E,"Company","company")}<label>Writing tone<select name="tone"><option value="professional">Professional</option><option value="warm">Warm</option><option value="concise">Concise</option></select></label></div>
+<div class="form-grid">{_field(E,"Job title","title",title)}{_field(E,"Company","company",company)}<label>Writing tone<select name="tone"><option value="professional">Professional</option><option value="warm">Warm</option><option value="concise">Concise</option></select></label></div>
 {_area(E,"Your own relevant achievement or example (optional)","achievement","",True)}{_area(E,"Why this role interests you (optional)","motivation","",True)}
 <p class="muted">Only confirmed skills, roles and experience are used from your profile. Your achievement and motivation are inserted as you provide them.</p><button>Generate editable drafts</button></form></section>
 {"".join(output)}<section class="panel"><h2>Saved application documents</h2>{saved or '<p class="muted">No saved documents yet.</p>'}</section>"""
