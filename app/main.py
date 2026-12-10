@@ -12,7 +12,7 @@ from .workspace_ui import dashboard_html, saved_html, applications_html, applica
 from .shell import render_page
 from .security import LocalSecurity
 from .parser import parse_document
-from . import intelligence as ai, live, discovery as discovery_engine, workspace, assistant
+from . import intelligence as ai, live, discovery as discovery_engine, workspace, assistant, personal_sync
 
 app=FastAPI(title="Tindio Career — local preview",docs_url=None,redoc_url=None,openapi_url=None)
 app.add_middleware(TrustedHostMiddleware,allowed_hosts=["localhost","127.0.0.1","testserver"])
@@ -118,6 +118,16 @@ def discover_live(q:str="",geo:str="any",employment:str="",min_salary:str="",cur
         currency=currency.upper()
     with closing(connect(DB)) as db:
         return page(live_html(db,E,hidden,compatible_only,q,geo,employment,min_salary,currency,sort,use_preferences),"discover")
+
+@app.post("/discover/live/refresh")
+def refresh_live(token:str=Form(...)):
+    check(token)
+    if os.getenv("CAREER_MODE")!="protected-local":
+        raise HTTPException(403,"Use protected local mode for live refresh.")
+    try:
+        with closing(connect(DB)) as db: personal_sync.refresh(db)
+    except (ValueError,discovery_engine.DiscoveryError) as exc: return error(exc,"discover")
+    return RedirectResponse("/discover/live",303)
 
 @app.post("/discover/live/save")
 def save_live(token:str=Form(...),guid:str=Form(...),label:str=Form(...)):

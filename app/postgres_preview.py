@@ -10,7 +10,7 @@ from psycopg.pq import TransactionStatus
 from psycopg.types.json import Jsonb
 from .core import canonical_url
 from .workspace import WORKSPACE_STATUSES, POST_APPLICATION
-from .postgres_workspace import WorkspaceRepository
+from .postgres_workspace import WorkspaceRepository,validate_profile
 
 @contextmanager
 def tenant_transaction(conn,user_id):
@@ -27,6 +27,7 @@ class TenantRepository(WorkspaceRepository):
         self.user_id=user_id
 
     def save_profile(self,payload):
+        payload=validate_profile(payload)
         self.conn.execute("""INSERT INTO career.profiles(user_id,payload) VALUES(%s,%s)
             ON CONFLICT(user_id) DO UPDATE SET payload=excluded.payload,version=career.profiles.version+1""",
             (self.user_id,Jsonb(payload)))

@@ -46,3 +46,6 @@ W05 [PostgreSQL discovery fixture](docs/W05/POSTGRES_DISCOVERY.md): fixture-only
 W05 PostgreSQL test workspace now supports résumé upload and explicit review/confirmation; no raw-file retention or real CV use until production security gates pass.
 
 W05 [detail-verified Himalayas adapter](docs/W05/POSTGRES_LIVE_CANDIDATE.md): gated local PostgreSQL source candidate and bounded API verification; live disabled by default.
+
+## Start the protected personal preview
+See [W05 local personal preview runbook](docs/W05/PERSONAL_PREVIEW.md). The existing SQLite workspace now has a bounded opt-in verified-job refresh button in protected mode. Use synthetic profiles, never expose publicly, and verify encrypted recovery before upgrading. No PostgreSQL cutover or real user data authorized.

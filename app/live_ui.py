@@ -1,5 +1,6 @@
 """W04 job discovery filters and source-aware live listing presentation."""
 from urllib.parse import urlencode
+import os
 from . import discovery as d, live, intelligence as ai
 from .intelligence_ui import result_html
 from . import workspace
@@ -52,6 +53,8 @@ def live_html(db,E,hidden,compatible_only=False,q="",geo="any",employment="",min
         link="/discover/live?"+urlencode(params)
         search_cards.append(f'<div class="list-row"><div><strong>{E(s["name"])}</strong><br><small>{E(s["query"] or "Any keyword")} · {E(s["geo"])} · {E(s["employment"] or "Any employment type")}</small></div><div class="actions"><a class="pill-link" href="{E(link)}">Run search</a><form method="post" action="/searches/remove">{hidden()}<input type="hidden" name="search_id" value="{s["id"]}"><button class="small danger">Remove</button></form></div></div>')
     message="Live source policy enabled; only fresh listings are shown. No automatic applications." if enabled else "Live collection is disabled, suspended or the policy has expired. Review provider terms and enable locally if appropriate."
+    protected=os.getenv("CAREER_MODE")=="protected-local"
+    refresh_control=(f'<section class="panel"><h2>Refresh authorized listings</h2><p>One generic Philippines search and up to three detail checks, subject to the shared 12-request daily cap. Only listings individually checked within 15 minutes are displayed. This may yield few or no results. Your résumé is not sent to Himalayas.</p><form method="post" action="/discover/live/refresh">{hidden()}<button>Refresh verified jobs</button></form><p><a href="https://himalayas.app/terms" target="_blank" rel="noopener noreferrer">Provider terms</a> · Enable the local policy through the documented CLI first.</p></section>' if protected else '<p class="muted">Synthetic development mode. Use the protected local launcher for verified live refresh.</p>')
     compatible_checked=" checked" if compatible_only else ""
     preferences_checked=" checked" if use_preferences else ""
     preference_note="Saved preferences are applied. This source supports remote jobs and Philippine geography checks only; another country or non-remote work mode yields no results." if use_preferences else "Optionally apply saved country, work mode and employment preferences."
@@ -67,6 +70,7 @@ def live_html(db,E,hidden,compatible_only=False,q="",geo="any",employment="",min
     return f"""
 {_head("DISCOVER","Find your next opportunity","Search fresh listings, review why they match and open the original application page.",'<a class="button secondary" href="/saved">Saved opportunities</a>')}
 <div class="notice">{E(message)} <span class="muted">Source status: {E(state["health"])}</span></div>
+{refresh_control}
 <form class="filter-row" method="get" action="/discover/live">
 <label class="search-field">Search title, company or category<input name="q" value="{E(q)}" maxlength="100" placeholder="e.g. automation, customer support"></label>
 <label>Geography<select name="geo">{geo_options}</select></label>

@@ -13,6 +13,7 @@ def enable(db, *, accepted, now=time.time):
     d.setup(db)
     t=int(now())
     with d._transaction(db):
+        d._update(db,MODE,lease_until=0,lease_id=None)
         # Re-accepting never clears access suspension or resets quotas.
         db.execute("""INSERT INTO live_policy VALUES(?,?,?,?,?,?,?) ON CONFLICT(source)
             DO UPDATE SET revision=excluded.revision,scope=excluded.scope,accepted_at=excluded.accepted_at,
@@ -23,6 +24,7 @@ def disable(db):
     d.setup(db)
     with d._transaction(db):
         db.execute("UPDATE live_policy SET enabled=0 WHERE source=?",(d.SOURCE,))
+        d._update(db,MODE,lease_until=0,lease_id=None)
         db.execute("DELETE FROM discovery_jobs WHERE source=? AND mode='live'",(d.SOURCE,))
         db.execute("DELETE FROM discovery_cache WHERE source=? AND mode='live'",(d.SOURCE,))
 
@@ -43,7 +45,7 @@ def scheduled_tick(db, query="", *, request=transport, now=time.time, sleep=time
     return sync(db,query,1,request=request,now=now,sleep=sleep)
 
 def jobs(db,*, now=time.time, compatible_only=False):
-    return d.list_jobs(db,now=now,compatible_only=compatible_only,mode=MODE)
+    return d.list_jobs(db,now=now,compatible_only=compatible_only,mode=MODE,detail_only=os.getenv("CAREER_MODE")=="protected-local")
 
 def recheck(db,guid,*,request=transport,now=time.time,sleep=time.sleep):
     return d.recheck(db,request,guid,mode=MODE,now=now,sleep=sleep)

@@ -255,6 +255,15 @@ def _retry_after(raw, now):
         except (TypeError,ValueError,OverflowError): pass
     return 3600
 
+def _assert_active(db,lease,t,mode):
+    s=_state(db,mode)
+    if s["lease_id"]!=lease or s["lease_until"]<=t or s["suspended"]:
+        raise Deferred("Lease or permission lost")
+    if mode=="live":
+        row=db.execute("SELECT * FROM live_policy WHERE source=?",(SOURCE,)).fetchone()
+        if not row or not row["enabled"] or row["expires"]<=t or row["revision"]!=POLICY_REVISION or row["scope"]!="local-personal":
+            raise PolicyDenied("Source policy changed")
+
 def _request(db,lease,transport,path,params,now,sleep,allow_missing=False,mode=MODE):
     require_policy(SOURCE,mode,db,now)
     _reserve(db,lease,now,sleep,mode)
@@ -263,13 +272,17 @@ def _request(db,lease,transport,path,params,now,sleep,allow_missing=False,mode=M
         code,retry,body=transport(path,params)
     except (Deferred,BadPayload,TimeoutError,OSError):
         with _transaction(db):
+            _assert_active(db,lease,int(now()),mode)
             n=_state(db,mode)["failures"]+1
             _update(db,mode,failures=n,health="transport/payload failure",next_allowed=int(now())+min(3600,60*2**min(n-1,6)))
         raise Deferred("Transport or payload failure")
     if code==200 or (allow_missing and code in (404,410)):
-        with _transaction(db): _update(db,mode,failures=0,health="responding")
+        with _transaction(db):
+            _assert_active(db,lease,int(now()),mode)
+            _update(db,mode,failures=0,health="responding")
         return code,body
     with _transaction(db):
+        _assert_active(db,lease,int(now()),mode)
         n=_state(db,mode)["failures"]+1
         if code in (401,403):
             _update(db,mode,suspended=1,health="access denied",failures=n)
@@ -290,11 +303,14 @@ def purge(db,now):
         db.execute("DELETE FROM discovery_cache WHERE checked<=?",(int(now())-CACHE_TTL,))
         db.execute("DELETE FROM discovery_runs WHERE finished<=?",(int(now())-30*86400,))
 
-def _save(db,jobs,t,mode=MODE):
+def _save(db,jobs,t,mode=MODE,*,lease=None,detail=False):
     with _transaction(db):
+        if lease is not None: _assert_active(db,lease,t,mode)
         for j in jobs:
+            j=dict(j)
+            if mode=="live" and detail: j["detail_checked"]=t
             if j["expires"]<=t:
-                db.execute("DELETE FROM discovery_jobs WHERE source=? AND mode=? AND guid=?",(SOURCE,mode,j["guid"]))
+                db.execute("DELETE FROM discovery_jobs WHERE source=? AND mode=? AND guid=? AND updated<=?",(SOURCE,mode,j["guid"],j["updated"]))
                 continue
             db.execute("""INSERT INTO discovery_jobs VALUES(?,?,?,?,?,?,?)
                 ON CONFLICT(source,mode,guid) DO UPDATE SET payload=excluded.payload,
@@ -323,10 +339,11 @@ def sync_search(db,transport,query="",pages=1,*,source=SOURCE,mode=MODE,now=time
                     raise
                 read+=1; count+=len(records)
                 require_policy(source,mode,db,now)
-                _save(db,records,int(now()),mode)
+                _save(db,records,int(now()),mode,lease=lease)
                 if not records:
                     complete=True; outcome="complete"; break
             with _transaction(db):
+                _assert_active(db,lease,int(now()),mode)
                 db.execute("INSERT INTO discovery_cache VALUES(?,?,?,?,?) ON CONFLICT(source,mode,query_hash) DO UPDATE SET checked=excluded.checked,complete=excluded.complete",(SOURCE,mode,key,int(now()),int(complete)))
                 _update(db,mode,health=outcome)
             return {"outcome":outcome,"pages":read,"received":count,"complete":complete}
@@ -338,20 +355,22 @@ def sync_search(db,transport,query="",pages=1,*,source=SOURCE,mode=MODE,now=time
                 db.execute("INSERT INTO discovery_runs(source,mode,started,finished,pages,received,outcome) VALUES(?,?,?,?,?,?,?)",(SOURCE,mode,t,int(now()),read,count,outcome))
 
 def recheck(db,transport,guid,*,source=SOURCE,mode=MODE,now=time.time,sleep=time.sleep):
-    require_policy(source,mode); path=detail_path(guid); setup(db); purge(db,now)
-    with _lease(db,now) as lease:
+    require_policy(source,mode,db,now); path=detail_path(guid); setup(db); purge(db,now)
+    with _lease(db,now,mode) as lease:
         code,body=_request(db,lease,transport,path,{},now,sleep,allow_missing=True,mode=mode)
         if code in (404,410):
-            with _transaction(db): db.execute("DELETE FROM discovery_jobs WHERE source=? AND mode=? AND guid=?",(SOURCE,mode,guid))
+            with _transaction(db):
+                _assert_active(db,lease,int(now()),mode)
+                db.execute("DELETE FROM discovery_jobs WHERE source=? AND mode=? AND guid=?",(SOURCE,mode,guid))
             return "removed"
         if not isinstance(body,dict): raise BadPayload("Invalid detail response")
         job=normalize(body.get("job"))
         if job["guid"]!=guid: raise BadPayload("Provider identifier mismatch")
         require_policy(source,mode,db,now)
-        _save(db,[job],int(now()),mode)
+        _save(db,[job],int(now()),mode,lease=lease,detail=True)
         return "open" if job["expires"]>int(now()) else "removed"
 
-def list_jobs(db,*,now=time.time,compatible_only=False,mode=MODE):
+def list_jobs(db,*,now=time.time,compatible_only=False,mode=MODE,detail_only=False):
     setup(db); require_policy(SOURCE,mode,db,now); purge(db,now)
     if mode=="live" and _state(db,mode)["suspended"]: return []
     rows=db.execute("SELECT payload,checked FROM discovery_jobs WHERE source=? AND mode=? ORDER BY updated DESC,guid",(SOURCE,mode)).fetchall()
@@ -359,6 +378,7 @@ def list_jobs(db,*,now=time.time,compatible_only=False,mode=MODE):
     for row in rows:
         if mode=="live" and row["checked"]<=int(now())-LIVE_MAX_AGE: continue
         j=json.loads(row["payload"]); j["geo"]=ph_eligibility(j); j["checked"]=row["checked"]
+        if mode=="live" and detail_only and not (int(now())-900<j.get("detail_checked",0)<=int(now())): continue
         if not compatible_only or j["geo"]=="compatible": result.append(j)
     return result
 

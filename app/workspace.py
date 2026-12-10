@@ -135,7 +135,7 @@ def items(db,*,include_archived=True):
         elif manual and profile:
             matching=intelligence.match(profile,intelligence.job_data(manual["title"],required=manual["skills"],geo="unknown",requirements_reviewed=True))
         result.append(dict(saved_id=row["id"],application_id=row["application_id"],source=row["source"],
-          source_name="Himalayas" if row["source"]=="himalayas" else "Manual import",label=row["label"],
+          source_name="Himalayas" if row["source"]=="himalayas" else "Manual import",source_url=j["guid"] if j else None,label=row["label"],
           title=title,company=company,location=location,apply_url=apply_url,available=bool(manual or j),
           salary=salary,employment=employment,geo=geo,match=matching,status=row["status"],
           applied_date=row["applied_date"],follow_up_date=row["follow_up_date"],

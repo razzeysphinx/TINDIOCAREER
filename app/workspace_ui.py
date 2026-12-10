@@ -24,8 +24,11 @@ def _status(E,status):
     cls="good" if status in ("Applied","Interview scheduled","Final interview","Offer received","Accepted") else ("warn" if status in ("Interested","Preparing application","Assessment","Under review") else ("bad" if status in ("Rejected","Withdrawn") else ""))
     return f'<span class="badge {cls}">{E(status)}</span>'
 
+def _source(E,item):
+    return f'<a href="{E(item["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a>' if item.get("source_url") else E(item["source_name"])
+
 def _job_title(E,item):
-    return f'<div class="job-title">{E(item["title"])}</div><div class="meta">{E(item["company"])} · {E(item["source_name"])}</div>'
+    return f'<div class="job-title">{E(item["title"])}</div><div class="meta">{E(item["company"])} · {_source(E,item)}</div>'
 
 def dashboard_html(stats,health,profile,E,hidden):
     count=sum(bool(x) for x in (profile.get("skills"),profile.get("roles"),profile.get("years") is not None,profile.get("target_roles")))
@@ -76,11 +79,11 @@ def applications_html(items,E,view="list"):
             cards=[]
             for x in items:
                 if x["status"] in statuses:
-                    cards.append(f'<article class="application-card"><small>{E(x["company"])}</small><h4>{E(x["title"])}</h4>{_status(E,x["status"])}<p class="meta">{E(x["follow_up_date"] or "No follow-up")}</p><a class="pill-link" href="/applications/{x["application_id"]}">Open record</a></article>')
+                    cards.append(f'<article class="application-card"><small>{E(x["company"])} · {_source(E,x)}</small><h4>{E(x["title"])}</h4>{_status(E,x["status"])}<p class="meta">{E(x["follow_up_date"] or "No follow-up")}</p><a class="pill-link" href="/applications/{x["application_id"]}">Open record</a></article>')
             columns.append(f'<section class="board-column"><h3>{label}<span class="badge">{len(cards)}</span></h3>{"".join(cards) or "<p class=muted>No records</p>"}</section>')
         body=f'<div class="board">{"".join(columns)}</div>'
     else:
-        rows="".join(f'<tr><td><strong>{E(x["title"])}</strong><br><small>{E(x["company"])}</small></td><td>{_status(E,x["status"])}</td><td>{E(x["applied_date"] or "—")}</td><td>{E(x["follow_up_date"] or "—")}</td><td><a class="pill-link" href="/applications/{x["application_id"]}">Manage</a></td></tr>' for x in items)
+        rows="".join(f'<tr><td><strong>{E(x["title"])}</strong><br><small>{E(x["company"])} · {_source(E,x)}</small></td><td>{_status(E,x["status"])}</td><td>{E(x["applied_date"] or "—")}</td><td>{E(x["follow_up_date"] or "—")}</td><td><a class="pill-link" href="/applications/{x["application_id"]}">Manage</a></td></tr>' for x in items)
         body=f'<div class="table-wrap"><table><thead><tr><th>Opportunity</th><th>Status</th><th>Applied</th><th>Next follow-up</th><th></th></tr></thead><tbody>{rows or "<tr><td colspan=5>No applications or saved opportunities yet.</td></tr>"}</tbody></table></div>'
     return _head("APPLICATIONS","Application tracker","Manage every opportunity from first interest through interview, offer or archive.")+tabs+body
 
@@ -90,7 +93,7 @@ def application_detail_html(item,history,drafts,E,hidden):
     timeline="".join(f'<div class="list-row"><div><strong>{E(x["new_status"])}</strong><br><small>{E(x["detail"] or "Status updated")} · {E(x["created"])}</small></div></div>' for x in history)
     documents="".join(f'<div class="list-row"><div><strong>{E(x["title"])}</strong><br><small>{E(x["kind"])}</small></div><div class="actions"><a class="pill-link" href="/assistant/drafts/{x["id"]}">Edit</a><a class="pill-link" href="/assistant/download/{x["id"]}">Download .txt</a></div></div>' for x in drafts)
     title=E(item["title"])
-    return _head("APPLICATION RECORD",title,f'{E(item["company"])} · {E(item["source_name"])}',apply)+f"""
+    return _head("APPLICATION RECORD",title,f'{E(item["company"])} · {_source(E,item)}',apply)+f"""
 <div class="split"><section class="panel"><h2>Application details</h2>
 <form method="post" action="/applications/update">{hidden()}<input type="hidden" name="application_id" value="{item["application_id"]}">
 <label>Pipeline status<select name="status">{options}</select></label>
@@ -110,7 +113,7 @@ def compare_html(items,E):
         return _head("COMPARE","Compare opportunities","Select two or three saved opportunities.")+'<div class="empty">No valid comparison choices. Return to <a href="/saved">Saved jobs</a>.</div>'
     rows=[]
     for label,key,fallback in (("Opportunity","title",""),("Company","company",""),("Location","location","Unknown"),("Salary","salary","Not disclosed"),("Employment type","employment","Unknown"),("Source","source_name",""),("Status","status","")):
-        cells="".join(f'<td>{E(x[key] or fallback)}</td>' for x in items)
+        cells="".join(f'<td>{_source(E,x) if key=="source_name" else E(x[key] or fallback)}</td>' for x in items)
         rows.append(f'<tr><th>{label}</th>{cells}</tr>')
     manage=[]
     for x in items:

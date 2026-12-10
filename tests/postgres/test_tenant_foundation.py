@@ -54,21 +54,21 @@ def test_role_and_fail_closed(conn,setup):
 def test_profiles_and_transaction_reset(conn,setup):
     a,b=setup
     with tenant_transaction(conn,a) as r:
-        r.save_profile({"skills":["sql"]})
-        assert r.read_profile()=={"skills":["sql"]}
+        r.confirm_profile(skills="sql")
+        assert r.read_profile()["skills"]==["sql"]
         with pytest.raises(RuntimeError):
             with tenant_transaction(conn,b): pass
     assert conn.execute("SELECT count(*) FROM career.profiles").fetchone()[0]==0
     with tenant_transaction(conn,b) as r:
         assert r.read_profile() is None
-        r.save_profile({"skills":["python"]})
+        r.confirm_profile(skills="python")
         assert conn.execute("SELECT user_id FROM career.profiles").fetchall()==[(b,)]
     with pytest.raises(ValueError):
         with tenant_transaction(conn,a) as r:
-            r.save_profile({"skills":["uncommitted"]})
+            r.confirm_profile(skills="uncommitted")
             raise ValueError("rollback")
     assert conn.execute("SELECT count(*) FROM career.profiles").fetchone()[0]==0
-    with tenant_transaction(conn,a) as r: assert r.read_profile()=={"skills":["sql"]}
+    with tenant_transaction(conn,a) as r: assert r.read_profile()["skills"]==["sql"]
 
 def test_cross_tenant_read_update_delete_and_dedupe(conn,setup):
     a,b=setup; url="https://example.test/shared"
@@ -327,13 +327,13 @@ def test_authenticated_web_routes_reject_cross_account_access(auth_clients,conn,
     alice,bob=setup
     with tenant_transaction(conn,alice) as r:
         app_id=r.add_manual_job("Auth route private","Example","https://example.test/auth-private")
-        r.save_profile({"skills":["alice synthetic"]})
+        r.confirm_profile(skills="alice synthetic")
     with tenant_transaction(conn,bob) as r:
-        r.save_profile({"skills":["bob synthetic"]})
+        r.confirm_profile(skills="bob synthetic")
     ca=login(a,key).json()["csrf"]
     cb=login(b,key,"bob").json()["csrf"]
-    assert a.get("/me").json()["profile"]=={"skills":["alice synthetic"]}
-    assert b.get("/me",headers={"X-User-ID":str(alice)}).json()["profile"]=={"skills":["bob synthetic"]}
+    assert a.get("/me").json()["profile"]["skills"]==["alice synthetic"]
+    assert b.get("/me",headers={"X-User-ID":str(alice)}).json()["profile"]["skills"]==["bob synthetic"]
     path=f"/applications/{app_id}"
     assert a.get(path).status_code==200
     assert b.get(path).status_code==404
