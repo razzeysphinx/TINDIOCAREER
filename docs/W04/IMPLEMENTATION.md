@@ -30,7 +30,7 @@ Tables added: saved_opportunities, applications, application_events, document_dr
 - No real CV should be uploaded until W05 privacy/security gates pass.
 
 ## Verification
-W04 tests are in tests/test_workspace.py. Verified on commit 42eeaf650ae8e570d91dfe01a2059f0163e0df6f: GitHub Actions run 48551923123 completed successfully with 61 passed, 1 Starlette/httpx TestClient deprecation warning, 0 failures, in 2.12 seconds. The workflow action versions were then advanced to Node 24-compatible checkout v5 and setup-python v6; verify the next run for the final action-version state. The existing W02/W03 tests remain in the suite. No live network request is made by W04 tests; Himalayas is represented by deterministic fixture transport. This verifies application routes and logic, not real-browser rendering or accessibility.
+W04 tests are in tests/test_workspace.py. Verified on commit 4d59d2c949880b13aeaacd90b8de53d4d61a9e08: GitHub Actions run 48552253793 completed successfully with 61 passed, 1 Starlette/httpx TestClient deprecation warning, 0 failures, in 1.89 seconds. The CI workflow now uses Node 24-compatible checkout v5 and setup-python v6; no Node 20 action warning appeared in this run. The existing W02/W03 tests remain in the suite. No live network request is made by W04 tests; Himalayas is represented by deterministic fixture transport. This verifies application routes and logic, not real-browser rendering or accessibility.
 
 ## Local run
 From PowerShell in the repository:
