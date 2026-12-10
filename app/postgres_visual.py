@@ -16,7 +16,9 @@ from .postgres_preview import tenant_transaction
 from .shell import render_page,NAV
 from .workspace import WORKSPACE_STATUSES,DEFAULT_SETTINGS
 from . import intelligence as ai,assistant,postgres_discovery as pgd,postgres_live as pgl
-from .postgres_workspace import validate_profile,clean_text
+from .postgres_workspace import validate_profile,clean_text,money
+from . import authorized_import as imports,workspace_enhancements as enhancements
+from urllib.parse import urlencode
 
 E=lambda v:html.escape(str(v if v is not None else ""),quote=True)
 NAV_UI=tuple((key,"/ui/"+key,label,icon) for key,_,label,icon in NAV)
@@ -56,10 +58,10 @@ def profile_of(r):
 def application_cards(rows):
     return "".join(f'<article class="job-card"><h2>{E(x["title"])}</h2><p>{E(x["company"])} · {E(x["status"])}</p>{link("applications","Manage",x["id"])}</article>' for x in rows) or '<p>No saved opportunities yet.</p>'
 
-def match_view(p,title,skills,reviewed=False):
-    result=ai.match(p,ai.job_data(title,required=skills,requirements_reviewed=reviewed))
+def match_view(p,title,skills,reviewed=False,**details):
+    result=ai.match(p,ai.job_data(title,required=skills,requirements_reviewed=reviewed,**details))
     score="Insufficient evidence" if result["score"] is None else str(result["score"])+"% estimated relevance"
-    return f'<p><strong>{E(score)}</strong> · {E(result["tier"])}</p><p>Matched: {E(", ".join(result["matched"]) or "None")}</p><p>Known conflicts: {E("; ".join(result["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(result["unknown"]) or "None recorded")}</p>'
+    return f'<p><strong>{E(score)}</strong> · {E(result["tier"])} · Evidence coverage: {E(result["coverage"])}%</p><p>Matched: {E(", ".join(result["matched"]) or "None")}</p><p>Known conflicts: {E("; ".join(result["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(result["unknown"]) or "None recorded")}</p>'
 
 def profile_fields(p):
     fields=""
@@ -70,15 +72,19 @@ def profile_fields(p):
         fields+=field(k.replace("_"," ").title(),k,p["weights"][i])
     return fields
 
-def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match",configured=False,source_enabled=False):
+def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match",configured=False,source_enabled=False,view_mode="list"):
     if page=="dashboard":
         d=r.dashboard()
         stats="".join(f'<div class="stat"><span class="label">{E(k.title())}</span><span class="value">{d[k]}</span></div>' for k in ("saved","applied","interviews","offers","reminders"))
-        return f'<h1>Career workspace</h1><div class="stats">{stats}</div>'+panel("Recent opportunities",application_cards(d["recent"]))
+        metrics=enhancements.analytics(r)
+        counts="".join(f'<li>{E(status)}: {E(n)}</li>' for status,n in metrics["status"])
+        activity="".join(f'<li>{E(day)}: {E(n)} status events</li>' for day,n in metrics["activity"])
+        return f'<h1>Career workspace</h1><div class="stats">{stats}</div>'+panel("Recent opportunities",application_cards(d["recent"]))+panel("Application stages","<ul>"+counts+"</ul>")+panel("Last 30 days · status activity","<ul>"+activity+"</ul>")
     if page=="discover":
         rows=[x for x in r.list_manual_jobs() if not q or q.casefold() in (x["title"]+" "+x["company"]+" "+x["skills"]).casefold()]
         p=profile_of(r)
-        results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"])+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"}</p>') for x in rows)
+        provenance={str(row[0]):row[1] for row in r.conn.execute("SELECT manual_job_id,source FROM career.manual_import_provenance WHERE user_id=%s",(r.user_id,))}
+        results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"])+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"} · {E(provenance.get(str(x["id"]),"manual"))} import; verify current availability.</p>'+form(token,"delete_import",check("Confirm permanent deletion of imported job and linked tracker records","confirm"),"Delete import",x["id"])) for x in rows)
         catalog=[] if configured else pgd.ranked(r,q,geo,employment,minimum or None,currency,sort)
         filters=f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}<button>Filter catalog</button></form>'
         fixture_cards=[]
@@ -97,18 +103,26 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         fixture_section+=panel("Detail-verified source catalog","".join(live_cards) or "<p>No fresh detail-verified listings. Live source is disabled by default.</p>")
         if configured:
             fixture_section=panel("Source access",filters+("".join(live_cards) or "<p>No fresh, authorized listings. Source access remains disabled until operator activation.</p>") if source_enabled else "<p>Live catalog is disabled in configured staging until source permissions and operational acceptance are verified.</p>")
-        return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
+        batch=panel("Import permitted records",'<p>Paste user-created CSV or employer-authorized Greenhouse, Lever or Ashby JSON. No remote fetch. Import only records you have permission to retain; entries are historical tracking records, not verified open vacancies. CSV columns: title,company,url,location,skills (last two optional).</p>'+form(token,"batch_import",select("Format","format",imports.FORMATS,"csv")+field("Employer name (ATS formats)","company")+field("Board identifier (ATS formats)","board")+field("Permission record reference (not secret)","permission")+area("CSV or authorized JSON","raw")+check("I have permission to retain these records for my private use","confirm"),"Import records"))
+        return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+batch+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+area("Preferred skills","preferred")+field("Minimum years of experience","min_years")+field("Required credentials","certifications")+select("Geographic eligibility","match_geo",("unknown","compatible","conflict"),"unknown")+field("Monthly salary maximum","salary_max")+field("Salary currency","salary_currency")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
     if page=="saved":
         rows=r.items()
         options="".join(check(x["title"],"compare_"+str(x["id"])) for x in rows)
         return '<h1>Saved opportunities</h1>'+application_cards(rows)+panel("Compare two or three",form(token,"compare",options,"Compare selected"))
     if page=="applications":
-        if not ident: return '<h1>Application tracker</h1>'+application_cards(r.items(True))
+        if not ident:
+            rows=r.items(True)
+            controls='<p><a class="pill-link" href="/ui/applications?view=list">List view</a> <a class="pill-link" href="/ui/applications?view=board">Grouped board</a></p>'
+            if view_mode=="board":
+                return '<h1>Application tracker</h1>'+controls+"".join(panel(status,application_cards([x for x in rows if x["status"]==status])) for status in WORKSPACE_STATUSES if any(x["status"]==status for x in rows))
+            return '<h1>Application tracker</h1>'+controls+application_cards(rows)
         x=r.detail(ident)
         fields=select("Status","status",WORKSPACE_STATUSES,x["status"])
         for k in ("applied_date","follow_up_date","recruiter_name","recruiter_email","offered_salary","salary_currency"):
             fields+=field(k.replace("_"," ").title(),k,x[k], "date" if k.endswith("_date") else "text")
         fields+=area("Private notes","notes",x["notes"])+check("Confirm actual manual submission","confirm_applied")
+        dates=enhancements.milestones(r,ident)
+        fields+=field("Application deadline","deadline",dates.get("deadline",""),"date")+field("Interview date","interview",dates.get("interview",""),"date")
         events="".join(f'<p>{E(e["new_status"])} · {E(e["created_at"])} · {E(e["detail"])}</p>' for e in r.history(ident))
         if configured and not source_enabled and x["source"]=="himalayas": x={**x,"apply_url":None,"source_url":None}
         original=f'<a href="{E(x["apply_url"])}" target="_blank" rel="noopener noreferrer">Open original listing manually</a>' if x["apply_url"] else '<p>Provider listing unavailable.</p>'
@@ -133,14 +147,20 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         return '<h1>Application assistant</h1><p>Local templates are the default; no automated sending.</p>'+external+panel("Generate a draft",form(token,"generate",field("Job title","title")+field("Company","company")+area("Your real achievement","achievement")+area("Your motivation","motivation")+select("Document type","kind",KINDS[:-1],"cover-letter"),"Generate draft"))+panel("Save text document",form(token,"document",field("Title","title")+area("Content","content"),"Save text"))+docs
     if page=="notifications":
         rows=r.reminders()
-        return '<h1>Follow-up reminders</h1>'+("".join(panel(x["label"],f'<p>{E(x["follow_up_date"])} · {E(x["status"])}</p>'+link("applications","Manage",x["id"])) for x in rows) or '<p>No reminders due. Enable reminders in Settings.</p>')
+        alerts=enhancements.alerts(r)
+        cards="".join(panel(x["label"],f'<p>{E(x["kind"])} · {E(x["follow_up_date"])} · {E(x["status"])}</p>'+link("applications","Manage",x["id"])) for x in rows)
+        found="".join(panel(x["label"],f'<p>{E(x["reason"])}</p>'+link("applications","Manage",x["application_id"])+form(token,"dismiss_alert",f'<input type="hidden" name="fingerprint" value="{E(x["fingerprint"])}">',"Dismiss")) for x in alerts)
+        return '<h1>Reminders and matches</h1>'+panel("Upcoming milestones",cards or "<p>No reminders due. Enable reminders in Settings.</p>")+panel("Matches in your private imported jobs",found or "<p>No new matching alerts.</p>")
     if page=="settings":
         s=r.settings()
-        fields=field("Country","country",s["country"])+select("Work mode","work_mode",("Remote","Hybrid","On-site","Any"),s["work_mode"])+field("Employment types, comma-separated","employment_types",", ".join(s["employment_types"]))+select("Time zone","timezone",("Asia/Manila","UTC","America/New_York","Europe/London","Asia/Singapore","Australia/Sydney"),s["timezone"])+check("Enable follow-up reminders","reminders_enabled",s["reminders_enabled"])+select("Summary preference (delivery disabled)","summary_frequency",("off","daily","weekly"),s["summary_frequency"])+field("Quiet start","quiet_start",s["quiet_start"],"time")+field("Quiet end","quiet_end",s["quiet_end"],"time")
-        searches="".join(panel(x["name"],f'<p>{E(x["query"])} · {E(x["sort_order"])}</p>'+form(token,"delete_search","","Delete search",x["id"])) for x in r.searches())
+        fields=field("Country","country",s["country"])+select("Work mode","work_mode",("Remote","Hybrid","On-site","Any"),s["work_mode"])+field("Employment types, comma-separated","employment_types",", ".join(s["employment_types"]))+select("Time zone","timezone",("Asia/Manila","UTC","America/New_York","Europe/London","Asia/Singapore","Australia/Sydney"),s["timezone"])+check("Enable follow-up reminders","reminders_enabled",s["reminders_enabled"])+select("Summary preference (requires operator delivery configuration)","summary_frequency",("off","daily","weekly"),s["summary_frequency"])+field("Quiet start","quiet_start",s["quiet_start"],"time")+field("Quiet end","quiet_end",s["quiet_end"],"time")
+        def replay(x):
+            params={"q":x["query"],"geo":"compatible" if x["compatible_only"] else x["geo"],"employment":x["employment"],"minimum":str(x["min_salary"]) if x["min_salary"] is not None else "","currency":x["currency"],"sort":x["sort_order"]}
+            return "/ui/discover?"+urlencode(params)
+        searches="".join(panel(x["name"],f'<p>{E(x["query"])} · {E(x["sort_order"])}</p><a href="{E(replay(x))}">Run saved search</a>'+form(token,"delete_search","","Delete search",x["id"])) for x in r.searches())
         privacy='<section class="panel"><h2>Your data</h2><p><a href="/ui/export-workspace">Download your private workspace as JSON</a></p><p>Provider catalogs and authentication tokens are excluded.</p></section>'
         if configured: privacy+='<section class="panel"><h2>Delete your account</h2><p>This deletes the active account and private workspace. Reauthenticate first. Backup retention and external provider copies are separate.</p><form method="post" action="/auth/delete-account"><input type="hidden" name="csrf" value="'+E(token)+'"><label>Type DELETE MY ACCOUNT<input name="confirmation" required></label><button class="danger">Permanently delete account</button></form></section>'
-        return '<h1>Workspace settings</h1>'+privacy+panel("Preferences",form(token,"settings",fields,"Save preferences"))+panel("Save keyword search",form(token,"search",field("Search name","name")+field("Keyword","query"),"Save search"))+searches
+        return '<h1>Workspace settings</h1>'+privacy+panel("Preferences",form(token,"settings",fields,"Save preferences"))+panel("Save search",form(token,"search",field("Search name","name")+field("Keyword","query")+select("Geography","geo",("any","compatible","conflict","unknown"),"any")+field("Minimum monthly salary","min_salary")+field("Currency","currency")+select("Sort","sort_order",("match","newest"),"match"),"Save search"))+searches
     raise HTTPException(404,"Page not found")
 
 def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_enabled=False):
@@ -184,9 +204,10 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
             return PlainTextResponse(d["content"],headers={"Content-Disposition":f'attachment; filename="draft-{ident}.txt"'})
 
     @app.get("/ui/{page}")
-    def view(request:Request,page:str,id:UUID|None=None,q:str="",geo:str="any",employment:str="",minimum:str="",currency:str="PHP",sort:str="match"):
+    def view(request:Request,page:str,id:UUID|None=None,q:str="",geo:str="any",employment:str="",minimum:str="",currency:str="PHP",sort:str="match",view:str="list"):
+        if view not in ("list","board"): raise HTTPException(400,"Invalid view")
         if page not in PAGES or len(q)>100: raise HTTPException(404,"Page not found")
-        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort,configured,source_enabled),page,csrf)
+        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort,configured,source_enabled,view),page,csrf)
 
     def perform(request,data):
         action=data.get("action","")
@@ -213,6 +234,14 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
             if action=="job":
                 for k,limit in (("title",200),("company",200),("url",4096),("location",300),("skills",3000)): clean_text(val(k),limit)
                 r.add_manual_job(val("title"),val("company"),val("url"),val("location"),val("skills")); target="discover"
+            elif action=="batch_import":
+                imports.save(r,val("format"),val("raw"),company=val("company"),board=val("board"),permission=val("permission"),accepted=val("confirm")=="yes"); target="discover"
+            elif action=="delete_import":
+                confirmed()
+                if not r.conn.execute("DELETE FROM career.manual_jobs WHERE user_id=%s AND id=%s",(r.user_id,ident())).rowcount: raise LookupError("Import unavailable")
+                r.conn.execute("DELETE FROM career.removed_opportunities WHERE user_id=%s AND source='manual' AND reference=%s",(r.user_id,str(ident())))
+                target="discover"
+            elif action=="dismiss_alert": enhancements.dismiss(r,val("fingerprint")); target="notifications"
             elif action=="save_fixture":
                 pgd.save_fixture(r,val("ref"),val("label")); target="saved"
             elif action=="save_verified":
@@ -229,6 +258,7 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
             elif action=="clear_profile": confirmed(); r.clear_profile(); target="profile"
             elif action=="application":
                 r.update_details(ident(),**{k:val(k) for k in ("status","applied_date","follow_up_date","recruiter_name","recruiter_email","offered_salary","salary_currency","notes")},confirm_applied=val("confirm_applied")=="yes")
+                enhancements.save_milestones(r,ident(),deadline=val("deadline"),interview=val("interview"))
                 target="applications?id="+str(ident())
             elif action=="delete_application": confirmed(); r.delete_application(ident()); target="applications"
             elif action=="compare":
@@ -237,7 +267,8 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
                 body="".join(panel(x["label"],f'<p>{E(x["status"])} · {E(x["offered_salary"])} {E(x["salary_currency"])}</p>'+link("applications","Manage",x["id"])) for x in (r.detail(i) for i in ids))
                 return render("<h1>Compare opportunities</h1>"+body,"saved")
             elif action=="match":
-                return render("<h1>Match evidence</h1>"+panel(val("title"),match_view(profile_of(r),val("title"),val("skills"),val("reviewed")=="yes")),"discover")
+                salary,currency=money(val("salary_max"),val("salary_currency"))
+                return render("<h1>Match evidence</h1>"+panel(val("title"),match_view(profile_of(r),val("title"),val("skills"),val("reviewed")=="yes",preferred=val("preferred"),min_years=val("min_years"),certifications=val("certifications"),geo=val("match_geo") or "unknown",salary_max=salary,currency=currency,period="monthly" if salary is not None else None)),"discover",csrf)
             elif action=="generate":
                 if val("kind") not in KINDS[:-1]: raise ValueError("Invalid kind")
                 text=assistant.generate(profile_of(r),title=val("title"),company=val("company"),achievement=val("achievement"),motivation=val("motivation"))[val("kind")]
@@ -250,7 +281,7 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
                 fields={k:val(k) for k in DEFAULT_SETTINGS if k not in ("employment_types","reminders_enabled")}
                 fields.update(employment_types=[x.strip() for x in val("employment_types").split(",") if x.strip()],reminders_enabled=val("reminders_enabled")=="yes")
                 r.save_settings(fields); target="settings"
-            elif action=="search": r.save_search(name=val("name"),query=val("query")); target="settings"
+            elif action=="search": r.save_search(name=val("name"),query=val("query"),geo=val("geo") or "any",min_salary=val("min_salary"),currency=val("currency"),sort_order=val("sort_order") or "match"); target="settings"
             elif action=="delete_search": r.delete_search(ident()); target="settings"
             else: raise HTTPException(400,"Unknown action")
         return RedirectResponse("/ui/"+target,303)

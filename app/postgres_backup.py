@@ -18,7 +18,7 @@ from .postgres_workspace import validate_profile
 MAGIC=b"TCPGBACKUP\x01"
 HEADER=len(MAGIC)+16+12
 IDS={"id","saved_id","manual_job_id","application_id"}
-DATES={"day","applied_date","follow_up_date"}
+DATES={"day","applied_date","follow_up_date","due_date"}
 TIMES={"created_at","updated_at"}
 AMOUNTS={"offered_salary","min_salary"}
 

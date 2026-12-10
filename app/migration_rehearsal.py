@@ -33,6 +33,9 @@ COLUMNS={
     "removed_opportunities":("source","reference"),
     "integration_ai_usage":("day","attempts","input_tokens","output_tokens"),
     "integration_delivery":("channel","period","created_at","state"),
+    "manual_import_provenance":("manual_job_id","source","board","permission_ref","created_at"),
+    "application_milestones":("application_id","kind","due_date"),
+    "alert_dismissals":("fingerprint","created_at"),
 }
 REQUIRED={"profile","profile_details","profile_snapshots","jobs","saved_opportunities","applications",
           "application_events","document_drafts","saved_searches","workspace_settings","removed_opportunities",

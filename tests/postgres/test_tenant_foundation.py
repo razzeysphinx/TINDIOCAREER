@@ -25,7 +25,7 @@ def setup():
         admin.execute("CREATE ROLE career_discovery LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         from app.schema_migrations import apply
-        assert apply(admin)==[1,2,3,4,5,6]
+        assert apply(admin)==[1,2,3,4,5,6,7]
         assert apply(admin)==[]
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
@@ -179,7 +179,7 @@ def test_rehearsal_full_content_and_no_source_mutation(conn,migration_owner,reco
     assert {k:v["count"] for k,v in result.items()}=={
         "profiles":1,"profile_snapshots":1,"manual_jobs":2,"saved_opportunities":2,
         "applications":2,"application_events":3,"document_drafts":2,"saved_searches":1,
-        "workspace_settings":1,"removed_opportunities":1,"integration_ai_usage":1,"integration_delivery":1}
+        "workspace_settings":1,"removed_opportunities":1,"integration_ai_usage":1,"integration_delivery":1,"manual_import_provenance":0,"application_milestones":0,"alert_dismissals":0}
     assert before==[sha256(p.read_bytes()).hexdigest() for p in (source,recovered)]
     with tenant_transaction(conn,migration_owner):
         assert conn.execute("SELECT offered_salary,notes,applied_date::text FROM career.applications WHERE status='Applied'").fetchone()==(__import__("decimal").Decimal("80000.25"),"Synthetic note","2026-12-01")
@@ -881,7 +881,7 @@ def test_postgres_optional_integrations_owner_budget_and_delivery(conn,migration
     now=datetime(2026,12,10,2,tzinfo=timezone.utc)
     sent=[]
     assert pi.notification_tick(conn,owner,now=now,senders={"telegram":sent.append})=={"telegram":"sent"}
-    assert "1 follow-up" in sent[0] and "Private PG role" not in sent[0]
+    assert "1 career reminder" in sent[0] and "Private PG role" not in sent[0]
     assert pi.notification_tick(conn,owner,now=now,senders={"telegram":sent.append})=={"telegram":"already attempted"}
     with tenant_transaction(conn,setup[0]):
         assert conn.execute("SELECT count(*) FROM career.integration_delivery").fetchone()[0]==0
@@ -918,3 +918,53 @@ def test_encrypted_postgres_backup_recovery(conn,migration_owner,setup,tmp_path)
         assert r.detail(ident)["notes"]=="Private recovery marker"
     with tenant_transaction(conn,setup[0]) as r:
         assert r.get_application(ident) is None
+
+
+def test_workspace_import_milestones_board_and_alerts(auth_clients,conn,setup):
+    from app import authorized_import,workspace_enhancements as e
+    from app.workspace import DEFAULT_SETTINGS
+    from datetime import date
+    a,b,key=auth_clients
+    ca=login(a,key).json()["csrf"]; cb=login(b,key,"bob").json()["csrf"]
+    raw="title,company,url,location,skills\nSynthetic Analyst,Authorized Example,https://example.test/batch-2026,Remote,sql\n"
+    form={"action":"batch_import","format":"csv","raw":raw,"permission":"synthetic authorization","csrf":ca}
+    assert a.post("/ui/action",data=form,follow_redirects=False).status_code==400
+    assert a.post("/ui/action",data={**form,"confirm":"yes"},follow_redirects=False).status_code==303
+    assert a.post("/ui/action",data={**form,"confirm":"yes"},follow_redirects=False).status_code==303
+    assert "Authorized Example" in a.get("/ui/discover").text and "Authorized Example" not in b.get("/ui/discover").text
+    with tenant_transaction(conn,setup[0]) as r:
+        rows=[x for x in r.items() if x["title"]=="Synthetic Analyst"]
+        assert len(rows)==1
+        ident=rows[0]["id"]; job=rows[0]["manual_job_id"]
+        assert conn.execute("SELECT permission_ref FROM career.manual_import_provenance WHERE manual_job_id=%s",(job,)).fetchone()[0]=="synthetic authorization"
+        r.confirm_profile(skills="sql",target_roles="Synthetic Analyst")
+        r.save_settings({**DEFAULT_SETTINGS,"reminders_enabled":True})
+        r.save_search(name="Authorized company",query="Authorized Example")
+        e.save_milestones(r,ident,deadline="2026-12-11",interview="2026-12-12")
+        assert {x["kind"] for x in r.reminders(date(2026,12,10)) if x["id"]==ident}=={"deadline","interview"}
+        alerts=[x for x in e.alerts(r) if x["application_id"]==ident]
+        assert alerts
+        fingerprint=alerts[0]["fingerprint"]
+    assert "Grouped board" in a.get("/ui/applications?view=board").text
+    assert b.post("/ui/action",data={"csrf":cb,"action":"dismiss_alert","fingerprint":fingerprint},follow_redirects=False).status_code==404
+    assert a.post("/ui/action",data={"csrf":ca,"action":"dismiss_alert","fingerprint":fingerprint},follow_redirects=False).status_code==303
+    with tenant_transaction(conn,setup[0]) as r: assert fingerprint not in {x["fingerprint"] for x in e.alerts(r)}
+    assert b.post("/ui/action",data={"csrf":cb,"action":"delete_import","id":str(job),"confirm":"yes"},follow_redirects=False).status_code==404
+    assert a.post("/ui/action",data={"csrf":ca,"action":"delete_import","id":str(job),"confirm":"yes"},follow_redirects=False).status_code==303
+    with tenant_transaction(conn,setup[0]) as r:
+        assert r.get_application(ident) is None
+        assert conn.execute("SELECT count(*) FROM career.application_milestones WHERE application_id=%s",(ident,)).fetchone()[0]==0
+
+def test_ats_offline_import_formats():
+    from app.authorized_import import parse
+    import json
+    params={"company":"Synthetic Employer","board":"synthetic","permission":"synthetic permission","accepted":True}
+    greenhouse={"jobs":[{"title":"Analyst","absolute_url":"https://example.test/gh?ref=original","location":{"name":"Remote"},"content":"not retained"}]}
+    lever=[{"text":"Analyst","hostedUrl":"https://example.test/lever","categories":{"location":"Remote"},"description":"not retained"}]
+    ashby={"jobs":[{"title":"Analyst","jobUrl":"https://example.test/ashby","isListed":True,"location":"Remote"},{"title":"Hidden","jobUrl":"https://example.test/hidden","isListed":False}]}
+    for source,data in (("greenhouse",greenhouse),("lever",lever),("ashby",ashby)):
+        rows=parse(source,json.dumps(data),**params)
+        assert len(rows)==1 and rows[0]["title"]=="Analyst" and rows[0]["skills"]==""
+        assert "not retained" not in str(rows)
+        with pytest.raises(ValueError): parse(source,json.dumps(data),**{**params,"accepted":False})
+    assert parse("greenhouse",json.dumps(greenhouse),**params)[0]["url"].endswith("?ref=original")

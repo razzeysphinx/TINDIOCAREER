@@ -67,7 +67,7 @@ def notification_tick(conn,owner,*,now=None,senders=None):
               VALUES(%s,%s,%s,%s,'reserved') ON CONFLICT DO NOTHING RETURNING period""",(owner,channel,period,now)).fetchone()
         if not reserved: result[channel]="already attempted"; continue
         state="sent"
-        try: senders[channel](f"TINDIOCAREER: {count} follow-up reminder(s) due soon. Open your private workspace to review. No job or résumé details are included.")
+        try: senders[channel](f"TINDIOCAREER: {count} career reminder(s) due soon. Open your private workspace to review. No job or résumé details are included.")
         except Exception: state="uncertain"
         with tenant_transaction(conn,owner):
             conn.execute("UPDATE career.integration_delivery SET state=%s WHERE user_id=%s AND channel=%s AND period=%s",(state,owner,channel,period))

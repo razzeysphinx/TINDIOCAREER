@@ -60,3 +60,5 @@ See [developer handover and deferred human-action checklist](docs/W05/DEVELOPER_
 Configured PostgreSQL personal-owner optional AI and notification adapters plus explicit recovered-copy migration CLI are implemented. All external effects are disabled by default. See consolidated handover before any real data transfer.
 
 Release security tools: [configured sandbox, encrypted PostgreSQL recovery and optional worker](docs/W05/RELEASE_SECURITY.md). All configured effects remain gated; no actual deployment.
+
+Workspace enhancement details: [authorized imports, milestone reminders, match alerts and analytics](docs/W05/WORKSPACE_COMPLETION.md). Additional ATS formats are offline and permission-gated, not automated scraping.

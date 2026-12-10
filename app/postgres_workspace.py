@@ -197,10 +197,16 @@ class WorkspaceRepository:
         settings=self.settings()
         if not settings["reminders_enabled"]: return []
         end=(today or local_today(settings))+timedelta(days=3)
-        return self._all("""SELECT a.id,s.label,a.status,a.follow_up_date FROM career.applications a
+        return self._all("""WITH due AS (
+          SELECT a.id,s.label,a.status,a.follow_up_date,'follow-up' AS kind FROM career.applications a
           JOIN career.saved_opportunities s ON s.user_id=a.user_id AND s.id=a.saved_id
           WHERE a.user_id=%s AND a.follow_up_date<=%s AND a.status NOT IN ('Archived','Accepted','Rejected','Withdrawn')
-          ORDER BY a.follow_up_date,a.id LIMIT 500""",(end,))
+          UNION ALL
+          SELECT a.id,s.label,a.status,m.due_date,m.kind FROM career.application_milestones m
+          JOIN career.applications a ON a.user_id=m.user_id AND a.id=m.application_id
+          JOIN career.saved_opportunities s ON s.user_id=a.user_id AND s.id=a.saved_id
+          WHERE m.user_id=%s AND m.due_date<=%s AND a.status NOT IN ('Archived','Accepted','Rejected','Withdrawn'))
+          SELECT * FROM due ORDER BY follow_up_date,id,kind LIMIT 500""",(end,self.user_id,end))
 
     def dashboard(self):
         counts=self._all("SELECT status,count(*) AS n FROM career.applications WHERE user_id=%s GROUP BY status")

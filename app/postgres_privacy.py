@@ -4,7 +4,7 @@ from psycopg import sql
 
 TABLES=("profiles","profile_snapshots","manual_jobs","saved_opportunities","applications","application_events",
         "document_drafts","saved_searches","workspace_settings","removed_opportunities",
-        "integration_ai_usage","integration_delivery")
+        "integration_ai_usage","integration_delivery","manual_import_provenance","application_milestones","alert_dismissals")
 
 def export_workspace(repo):
     # One SQL statement yields a consistent snapshot. Never join provider data,
