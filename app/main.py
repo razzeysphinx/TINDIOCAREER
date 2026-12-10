@@ -1,4 +1,4 @@
-import os, secrets, html, csv, io
+import os, secrets, html, csv, io, re
 from contextlib import closing
 from urllib.parse import urlencode
 from fastapi import FastAPI, Form, File, UploadFile, HTTPException
@@ -107,7 +107,7 @@ def discover_live(q:str="",geo:str="any",employment:str="",min_salary:str="",cur
         try: value=float(min_salary)
         except ValueError: return error("Enter a valid minimum monthly salary.","discover")
         if value<0 or value>1e12 or not value< float("inf"): return error("Enter a valid minimum monthly salary.","discover")
-        if len(currency)!=3 or not currency.isalpha(): return error("Enter a three-letter currency code.","discover")
+        if not re.fullmatch(r"[A-Za-z]{3}",currency): return error("Enter a three-letter currency code.","discover")
         currency=currency.upper()
     with closing(connect(DB)) as db:
         return page(live_html(db,E,hidden,compatible_only,q,geo,employment,min_salary,currency,sort),"discover")
