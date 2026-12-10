@@ -17,7 +17,8 @@ from .shell import render_page,NAV
 from .workspace import WORKSPACE_STATUSES,DEFAULT_SETTINGS
 from . import intelligence as ai,assistant,postgres_discovery as pgd,postgres_live as pgl
 from .postgres_workspace import validate_profile,clean_text,money
-from . import authorized_import as imports,workspace_enhancements as enhancements
+from . import authorized_import as imports,workspace_enhancements as enhancements,authorized_boards as boards,learned_match
+import os
 from urllib.parse import urlencode
 
 E=lambda v:html.escape(str(v if v is not None else ""),quote=True)
@@ -58,10 +59,12 @@ def profile_of(r):
 def application_cards(rows):
     return "".join(f'<article class="job-card"><h2>{E(x["title"])}</h2><p>{E(x["company"])} · {E(x["status"])}</p>{link("applications","Manage",x["id"])}</article>' for x in rows) or '<p>No saved opportunities yet.</p>'
 
-def match_view(p,title,skills,reviewed=False,**details):
-    result=ai.match(p,ai.job_data(title,required=skills,requirements_reviewed=reviewed,**details))
+def match_view(p,title,skills,reviewed=False,semantic=False,**details):
+    job=ai.job_data(title,required=skills,requirements_reviewed=reviewed,**details)
+    result=learned_match.match(p,job) if semantic else ai.match(p,job)
     score="Insufficient evidence" if result["score"] is None else str(result["score"])+"% estimated relevance"
-    return f'<p><strong>{E(score)}</strong> · {E(result["tier"])} · Evidence coverage: {E(result["coverage"])}%</p><p>Matched: {E(", ".join(result["matched"]) or "None")}</p><p>Known conflicts: {E("; ".join(result["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(result["unknown"]) or "None recorded")}</p>'
+    method=f'<p>Experimental learned signal: {E(result.get("semantic_score"))}/100 · rule score: {E(result.get("rule_score"))}/100. Authored training corpus; not verified hiring likelihood.</p>' if semantic else ""
+    return method+f'<p><strong>{E(score)}</strong> · {E(result["tier"])} · Evidence coverage: {E(result["coverage"])}%</p><p>Matched: {E(", ".join(result["matched"]) or "None")}</p><p>Known conflicts: {E("; ".join(result["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(result["unknown"]) or "None recorded")}</p>'
 
 def profile_fields(p):
     fields=""
@@ -103,8 +106,15 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         fixture_section+=panel("Detail-verified source catalog","".join(live_cards) or "<p>No fresh detail-verified listings. Live source is disabled by default.</p>")
         if configured:
             fixture_section=panel("Source access",filters+("".join(live_cards) or "<p>No fresh, authorized listings. Source access remains disabled until operator activation.</p>") if source_enabled else "<p>Live catalog is disabled in configured staging until source permissions and operational acceptance are verified.</p>")
+        board_section=""
+        if not configured or (os.getenv("CAREER_ENABLE_AUTHORIZED_ATS")=="yes" and os.getenv("CAREER_INTEGRATION_OWNER")==str(r.user_id)):
+            cards=[]
+            for j in boards.visible(r):
+                if q and q.casefold() not in (j["title"]+" "+j["company"]+" "+j["location"]).casefold(): continue
+                cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["location"])} · {E(j["source"])} · snapshot checked {E(j["checked_at"])}. Confirm availability on the employer page.</p>'+match_view(p,j["title"],"")+f'<a href="{E(j["url"])}" target="_blank" rel="noopener noreferrer">Original employer listing</a>'+form(token,"save_board",f'<input type="hidden" name="source" value="{E(j["source"])}"><input type="hidden" name="ref" value="{E(j["ref"])}">',"Save permitted record")))
+            board_section=panel("Employer-authorized board snapshots","".join(cards) or "<p>No fresh approved employer snapshots.</p>")
         batch=panel("Import permitted records",'<p>Paste user-created CSV or employer-authorized Greenhouse, Lever or Ashby JSON. No remote fetch. Import only records you have permission to retain; entries are historical tracking records, not verified open vacancies. CSV columns: title,company,url,location,skills (last two optional).</p>'+form(token,"batch_import",select("Format","format",imports.FORMATS,"csv")+field("Employer name (ATS formats)","company")+field("Board identifier (ATS formats)","board")+field("Permission record reference (not secret)","permission")+area("CSV or authorized JSON","raw")+check("I have permission to retain these records for my private use","confirm"),"Import records"))
-        return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+batch+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+area("Preferred skills","preferred")+field("Minimum years of experience","min_years")+field("Required credentials","certifications")+select("Geographic eligibility","match_geo",("unknown","compatible","conflict"),"unknown")+field("Monthly salary maximum","salary_max")+field("Salary currency","salary_currency")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
+        return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+board_section+batch+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+area("Preferred skills","preferred")+field("Minimum years of experience","min_years")+field("Required credentials","certifications")+select("Geographic eligibility","match_geo",("unknown","compatible","conflict"),"unknown")+field("Monthly salary maximum","salary_max")+field("Salary currency","salary_currency")+check("I reviewed the requirements","reviewed")+check("Compare experimental learned semantic match","semantic"),"Estimate relevance"))
     if page=="saved":
         rows=r.items()
         options="".join(check(x["title"],"compare_"+str(x["id"])) for x in rows)
@@ -234,6 +244,9 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
             if action=="job":
                 for k,limit in (("title",200),("company",200),("url",4096),("location",300),("skills",3000)): clean_text(val(k),limit)
                 r.add_manual_job(val("title"),val("company"),val("url"),val("location"),val("skills")); target="discover"
+            elif action=="save_board":
+                if configured and (os.getenv("CAREER_ENABLE_AUTHORIZED_ATS")!="yes" or os.getenv("CAREER_INTEGRATION_OWNER")!=str(r.user_id)): raise HTTPException(403,"Employer source disabled")
+                boards.save(r,val("source"),val("ref")); target="saved"
             elif action=="batch_import":
                 imports.save(r,val("format"),val("raw"),company=val("company"),board=val("board"),permission=val("permission"),accepted=val("confirm")=="yes"); target="discover"
             elif action=="delete_import":
@@ -268,7 +281,7 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False,source_ena
                 return render("<h1>Compare opportunities</h1>"+body,"saved")
             elif action=="match":
                 salary,currency=money(val("salary_max"),val("salary_currency"))
-                return render("<h1>Match evidence</h1>"+panel(val("title"),match_view(profile_of(r),val("title"),val("skills"),val("reviewed")=="yes",preferred=val("preferred"),min_years=val("min_years"),certifications=val("certifications"),geo=val("match_geo") or "unknown",salary_max=salary,currency=currency,period="monthly" if salary is not None else None)),"discover",csrf)
+                return render("<h1>Match evidence</h1>"+panel(val("title"),match_view(profile_of(r),val("title"),val("skills"),val("reviewed")=="yes",semantic=val("semantic")=="yes",preferred=val("preferred"),min_years=val("min_years"),certifications=val("certifications"),geo=val("match_geo") or "unknown",salary_max=salary,currency=currency,period="monthly" if salary is not None else None)),"discover",csrf)
             elif action=="generate":
                 if val("kind") not in KINDS[:-1]: raise ValueError("Invalid kind")
                 text=assistant.generate(profile_of(r),title=val("title"),company=val("company"),achievement=val("achievement"),motivation=val("motivation"))[val("kind")]

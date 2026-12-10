@@ -26,7 +26,7 @@ def setup():
         admin.execute("CREATE ROLE career_provisioner LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         from app.schema_migrations import apply
-        assert apply(admin)==[1,2,3,4,5,6,7,8]
+        assert apply(admin)==[1,2,3,4,5,6,7,8,9]
         assert apply(admin)==[]
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
@@ -997,3 +997,48 @@ def test_source_quota_reconciliation(live_catalog,setup,recovered_db):
     assert reconcile(live_catalog,setup[0],recovery,sha,now=now)=="already reconciled"
     assert live_catalog.execute("SELECT requests FROM career.live_source").fetchone()[0]==9
     assert hashlib.sha256(recovery.read_bytes()).hexdigest()==sha
+
+
+def test_authorized_ats_snapshot_lifecycle(conn,setup,auth_clients):
+    from app import authorized_boards as boards
+    from datetime import datetime,timezone,timedelta
+    a,b,key=auth_clients
+    ca=login(a,key).json()["csrf"]; cb=login(b,key,"bob").json()["csrf"]
+    owner=setup[0]
+    now=datetime.now(timezone.utc); clock=lambda:now
+    calls=[]
+    def fake(source,board):
+        calls.append((source,board))
+        return 200,None,{"jobs":[{"title":"Authorized ATS synthetic","absolute_url":"https://example.test/approved-ats?ref=exact","location":{"name":"Remote"},"content":"unretained description"}]}
+    assert boards.tick(conn,owner,"greenhouse",transport=fake,clock=clock)=="denied"
+    with pytest.raises(ValueError): boards.configure(conn,owner,"greenhouse","example","Synthetic company","permission")
+    boards.configure(conn,owner,"greenhouse","example","Synthetic company","permission",accepted=True,now=now)
+    assert boards.tick(conn,owner,"greenhouse",transport=fake,clock=clock)=="snapshot checked"
+    assert boards.tick(conn,owner,"greenhouse",transport=fake,clock=clock)=="not due" and len(calls)==1
+    with tenant_transaction(conn,owner) as r:
+        rows=boards.visible(r)
+        assert len(rows)==1 and "unretained description" not in str(rows)
+        ref=rows[0]["ref"]
+    with tenant_transaction(conn,setup[1]) as r: assert boards.visible(r)==[]
+    assert "Authorized ATS synthetic" in a.get("/ui/discover").text
+    assert "Authorized ATS synthetic" not in b.get("/ui/discover").text
+    data={"action":"save_board","source":"greenhouse","ref":ref}
+    assert b.post("/ui/action",data={**data,"csrf":cb},follow_redirects=False).status_code==404
+    assert a.post("/ui/action",data={**data,"csrf":ca},follow_redirects=False).status_code==303
+    boards.configure(conn,owner,"greenhouse","example","Synthetic company","permission",enabled=False,now=now)
+    with tenant_transaction(conn,owner) as r:
+        assert boards.visible(r)==[]
+        assert any(x["title"]=="Authorized ATS synthetic" for x in r.items())
+        assert conn.execute("SELECT requests FROM career.authorized_board_policy WHERE user_id=%s AND source='greenhouse'",(owner,)).fetchone()[0]==1
+    assert a.post("/ui/action",data={**data,"csrf":ca},follow_redirects=False).status_code==404
+    boards.configure(conn,owner,"greenhouse","example","Synthetic company","permission",accepted=True,now=now)
+    now+=timedelta(hours=13)
+    assert boards.tick(conn,owner,"greenhouse",transport=lambda *_:(403,None,None),clock=clock)=="suspended"
+    boards.configure(conn,owner,"greenhouse","example","Synthetic company","permission",accepted=True,now=now)
+    assert boards.tick(conn,owner,"greenhouse",transport=fake,clock=clock)=="denied"
+
+def test_experimental_match_form(auth_clients):
+    a,_,key=auth_clients
+    csrf=login(a,key).json()["csrf"]
+    response=a.post("/ui/action",data={"csrf":csrf,"action":"match","title":"Data analyst","skills":"sql","semantic":"yes"},follow_redirects=False)
+    assert response.status_code==200 and "Experimental learned signal" in response.text

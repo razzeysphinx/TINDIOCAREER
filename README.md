@@ -64,3 +64,5 @@ Release security tools: [configured sandbox, encrypted PostgreSQL recovery and o
 Workspace enhancement details: [authorized imports, milestone reminders, match alerts and analytics](docs/W05/WORKSPACE_COMPLETION.md). Additional ATS formats are offline and permission-gated, not automated scraping.
 
 Operational tools: `scripts.staging_preflight`, `scripts.provision_account`, `scripts.reconcile_source_state`, and `scripts.postgres_backup`. All setup, approvals, secrets and live acceptance remain deferred. No public release or hosted migration performed.
+
+[Advanced discovery](docs/W05/ADVANCED_DISCOVERY.md): approved employer-board connectors and experimental local semantic matching. Off by default; no unauthorized collection.
