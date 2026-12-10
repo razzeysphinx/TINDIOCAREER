@@ -16,3 +16,6 @@ Open http://127.0.0.1:8000. Use synthetic resumes and permitted manual job links
 ## W02 discovery preview
 
 Run `.\.venv\Scripts\python.exe -m app.discovery_cli demo` and visit `http://127.0.0.1:8000/discover`. Synthetic listings only. See [W02 implementation and remaining gates](docs/W02/IMPLEMENTATION.md). Live collection remains disabled.
+
+## Local live discovery (opt-in)
+See [W02 live integration](docs/W02/LIVE.md) for provider terms, enable/sync commands and remaining gates. No live activation by default.

@@ -4,6 +4,8 @@ from fastapi import FastAPI, Request, Form, File, UploadFile, HTTPException
 from fastapi.responses import HTMLResponse, RedirectResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .discovery_ui import discovery_html
+from .live_ui import live_html
+from . import live, discovery as discovery_engine
 from .core import connect, extract_text, skills_in, split_skills, rank, add_job, STATUSES, MAX_BYTES
 
 app=FastAPI(title='Tindio Career — local preview',docs_url=None,redoc_url=None,openapi_url=None)
@@ -29,7 +31,7 @@ def home(q:str=''):
         options=''.join(f'<option{" selected" if s==j["status"] else ""}>{E(s)}</option>' for s in STATUSES)
         score=f'{m["score"]}% skill overlap' if m['score'] is not None else 'No requirements entered'
         items+=f'<article><small>{E(j["company"])} · {E(j["location"] or "Location unknown")} · Manual import</small><h2>{E(j["title"])}</h2><p class="score">{score}</p><p>Matched: {E(", ".join(m["matched"]) or "None")}<br>Unconfirmed: {E(", ".join(m["gaps"]) or "None")}</p><a class="apply" href="{E(j["url"])}" target="_blank" rel="noopener noreferrer">Open original listing</a><form method="post" action="/status">{hidden()}<input type="hidden" name="id" value="{j["id"]}"><label>Application status <select name="status">{options}</select></label><button>Update status</button></form></article>'
-    return page(f'<div class="grid"><section><h2>1. Your résumé</h2><form method="post" action="/resume" enctype="multipart/form-data">{hidden()}<label>PDF, DOCX or TXT (5 MB)<input type="file" name="file" accept=".pdf,.docx,.txt" required></label><button>Extract skills for review</button></form><form method="post" action="/profile">{hidden()}<label>Confirmed skills (comma-separated)<textarea name="skills">{E(", ".join(profile))}</textarea></label><button>Save profile</button></form><small>Only confirmed skills are saved. No external AI calls.</small></section><section><h2>2. Save an opportunity</h2><form method="post" action="/jobs">{hidden()}<label>Job title<input name="title" required maxlength="200"></label><label>Company<input name="company" required maxlength="200"></label><label>Location<input name="location" maxlength="200"></label><label>Original HTTPS link<input name="url" type="url" required></label><label>Required skills (comma-separated)<input name="skills"></label><button>Save job</button></form></section></div><p><a href="/discover">Discover jobs — synthetic preview</a></p><h2>Your opportunities · {len(rows)}</h2><p><small>Skill overlap is not hiring probability or eligibility. Live sources are disabled pending authorization.</small></p><form method="get"><label>Search saved jobs<input name="q" value="{E(q)}"></label><button>Search</button></form>{items or "<section>No jobs to show. Add a listing you have permission to save.</section>"}')
+    return page(f'<div class="grid"><section><h2>1. Your résumé</h2><form method="post" action="/resume" enctype="multipart/form-data">{hidden()}<label>PDF, DOCX or TXT (5 MB)<input type="file" name="file" accept=".pdf,.docx,.txt" required></label><button>Extract skills for review</button></form><form method="post" action="/profile">{hidden()}<label>Confirmed skills (comma-separated)<textarea name="skills">{E(", ".join(profile))}</textarea></label><button>Save profile</button></form><small>Only confirmed skills are saved. No external AI calls.</small></section><section><h2>2. Save an opportunity</h2><form method="post" action="/jobs">{hidden()}<label>Job title<input name="title" required maxlength="200"></label><label>Company<input name="company" required maxlength="200"></label><label>Location<input name="location" maxlength="200"></label><label>Original HTTPS link<input name="url" type="url" required></label><label>Required skills (comma-separated)<input name="skills"></label><button>Save job</button></form></section></div><p><a href="/discover">Discover jobs — synthetic preview</a> · <a href="/discover/live">Live discovery</a></p><h2>Your opportunities · {len(rows)}</h2><p><small>Skill overlap is not hiring probability or eligibility. Live source access requires local policy opt-in.</small></p><form method="get"><label>Search saved jobs<input name="q" value="{E(q)}"></label><button>Search</button></form>{items or "<section>No jobs to show. Add a listing you have permission to save.</section>"}')
 @app.post('/resume')
 async def resume(token:str=Form(...),file:UploadFile=File(...)):
     check(token)
@@ -60,3 +62,24 @@ def status(token:str=Form(...),id:int=Form(...),status:str=Form(...)):
 def discover(compatible_only:bool=False):
     with closing(connect(DB)) as db:
         return page(discovery_html(db,E,compatible_only))
+
+@app.get('/discover/live',response_class=HTMLResponse)
+def discover_live(compatible_only:bool=False):
+    with closing(connect(DB)) as db:
+        return page(live_html(db,E,hidden,compatible_only))
+
+@app.post('/discover/live/save')
+def save_live(token:str=Form(...),guid:str=Form(...),label:str=Form(...)):
+    check(token)
+    try:
+        with closing(connect(DB)) as db: live.save(db,guid,label)
+    except (ValueError,discovery_engine.DiscoveryError) as exc: return error(exc)
+    return RedirectResponse('/discover/live',303)
+
+@app.post('/discover/live/status')
+def update_live_status(token:str=Form(...),id:int=Form(...),status:str=Form(...),notes:str=Form('')):
+    check(token)
+    try:
+        with closing(connect(DB)) as db: live.set_status(db,id,status,notes)
+    except ValueError as exc: return error(exc)
+    return RedirectResponse('/discover/live',303)
