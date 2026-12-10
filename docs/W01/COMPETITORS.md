@@ -1,5 +1,5 @@
 # W01 — Competitor and ecosystem scan
-Research date: 2026-12-10. Desk research of public pages, not authenticated product testing. No competitor internals or claimed coverage independently verified. Price unknown unless stated. The following 28 targets include two access-limited entries and ATS/government alternatives. Observed public marketing or documentation is evidence of advertised capabilities, not a test result.
+Research date: 2026-12-10. Desk research of public pages, not authenticated product testing. No competitor internals or claimed coverage independently verified. Price unknown unless stated. The following 28 targets include three access-limited entries and ATS/government alternatives. Observed public marketing or documentation is evidence of advertised capabilities, not a test result.
 
 | Product | Public evidence and business focus | Design/engineering takeaway | Source |
 |---|---|---|---|
