@@ -25,3 +25,5 @@ Visit `/profile/advanced` to review synthetic résumé extraction and confirm yo
 
 ## W04 complete user application — local increment
 See docs/W04/IMPLEMENTATION.md. The local preview now includes a responsive workspace shell, job filters and saved searches, saved opportunities, comparison, list/Kanban application tracking, application history, a local template writing assistant, in-app follow-up reminders, preferences and CSV export. This is not yet a complete production or AI-enabled release. Use synthetic CVs only and keep the server loopback-only.
+
+W04 current implementation commit: 0ee80009365f36404728ddbbe7a18576a5928be5. Final CI run is tracked in GitHub Actions; see docs/W04/IMPLEMENTATION.md for verified scope and limitations.
