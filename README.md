@@ -32,3 +32,5 @@ W04 application implementation: 4d59d2c949880b13aeaacd90b8de53d4d61a9e08. Final 
 See [security and recovery runbook](docs/W05/SECURITY_AND_RECOVERY.md). For protected synthetic preview use `python -m scripts.local_protected`. Backup/restore tooling uses `python -m scripts.backup_local`. No public hosting, real CVs or PostgreSQL migration authorized yet.
 
 W05 isolated PostgreSQL experiment: [schema, tenant tests and transition gates](docs/W05/POSTGRES_FOUNDATION.md). The running application still uses local SQLite; no production database has been provisioned.
+
+W05 synthetic migration rehearsal: [scope and reconciliation](docs/W05/MIGRATION_REHEARSAL.md). Existing local app remains on SQLite; no actual data migration or deployment.

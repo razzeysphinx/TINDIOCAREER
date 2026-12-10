@@ -16,3 +16,6 @@ Local profile + profile_details -> profiles JSON (confirmed fields + version); p
 Tests cover no tenant context, role privileges, profile isolation, transaction commit/rollback context reset, per-tenant dedup, cross-tenant reads/updates/deletes, foreign-key rejection, provider reference format, and cascade behavior. Check actual CI outcome before claiming success. Remaining gates: production PostgreSQL repository coverage of all routes, auth, source permissions, backup/recovery on target and actual operator DB, dependency audit, storage encryption, parser sandbox, load testing, external AI/notifications opt-in, manual accessibility audit, costs and approval. Public hosting remains blocked. No actual Neon connection.
 
 References: https://www.postgresql.org/docs/17/ddl-rowsecurity.html ; https://www.postgresql.org/docs/17/functions-admin.html ; https://www.psycopg.org/psycopg3/docs/basic/transactions.html
+
+## Synthetic migration implementation
+See [MIGRATION_REHEARSAL.md](MIGRATION_REHEARSAL.md). The recovered-copy importer and CI-only reconciliation tests are added; production migration remains blocked. No real data or cloud target is supported.
