@@ -29,6 +29,7 @@ def setup():
             admin.execute(Path("db/postgres/002_auth_sessions.sql").read_text(),prepare=False)
             admin.execute(Path("db/postgres/003_discovery_fixture.sql").read_text(),prepare=False)
             admin.execute(Path("db/postgres/004_live_candidate.sql").read_text(),prepare=False)
+            admin.execute(Path("db/postgres/005_oidc_challenges.sql").read_text(),prepare=False)
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
         admin.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES('https://synthetic.invalid','alice',%s),('https://synthetic.invalid','bob',%s)",(a,b))
@@ -744,3 +745,68 @@ def test_verified_tracker_lifecycle(live_catalog,conn,setup,auth_clients):
     assert a.post("/ui/action",data={**data,"csrf":ca},follow_redirects=False).status_code==404
     assert data["label"] in a.get("/ui/saved").text
     assert data["label"] not in b.get("/ui/saved").text
+
+
+def test_configured_google_oidc_flow_and_no_test_callback(setup,conn):
+    import base64,hashlib,json,time
+    from urllib.parse import urlsplit,parse_qs
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from fastapi.testclient import TestClient
+    import jwt
+    from app import google_oidc as g
+    from app.configured_web import _make_app,SESSION,FORM
+    from app.auth_test_web import AUTH_DSN,APP_DSN
+    a,b=setup
+    with psycopg.connect(DSN,autocommit=True) as admin:
+        admin.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES(%s,'google-synthetic-owner',%s)",(g.ISSUER,a))
+    with tenant_transaction(conn,a) as r:
+        r.confirm_profile(skills="python")
+    key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
+    jwk=json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+    jwk.update(kid="test-key",use="sig",alg="RS256")
+    config=g.GoogleConfig("https://testserver","synthetic.apps.googleusercontent.com","synthetic-secret")
+    challenge={}; calls=[]
+    def fake(url,**kwargs):
+        calls.append(url)
+        if url==g.TOKEN:
+            fields=parse_qs(kwargs["data"].decode())
+            assert fields["grant_type"]==["authorization_code"]
+            assert fields["redirect_uri"]==[config.redirect_uri]
+            verifier=fields["code_verifier"][0]
+            actual=base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+            assert actual==challenge["code_challenge"][0]
+            now=int(time.time())
+            claims=dict(iss=g.ISSUER,sub="google-synthetic-owner",aud=config.client_id,
+              nonce=challenge["nonce"][0],iat=now,exp=now+300)
+            return {"id_token":jwt.encode(claims,key,algorithm="RS256",headers={"kid":"test-key"}),"access_token":"discarded-synthetic"}
+        assert url==g.JWKS
+        return {"keys":[jwk]}
+    app=_make_app(config,AUTH_DSN,APP_DSN,request_json_fn=fake)
+    with TestClient(app,base_url=config.origin,headers={"Origin":config.origin},follow_redirects=False) as client:
+        assert client.get("/ui/dashboard").status_code==401
+        assert client.post("/auth/test-callback",json={}).status_code==404
+        assert client.post("/auth/google/start",headers={"Origin":"https://evil.invalid"}).status_code==403
+        start=client.post("/auth/google/start")
+        assert start.status_code==303
+        challenge.update(parse_qs(urlsplit(start.headers["location"]).query))
+        assert challenge["scope"]==["openid"] and challenge["code_challenge_method"]==["S256"]
+        assert client.get("/auth/google/callback",params={"code":"synthetic-code","state":"x"*43}).status_code==401
+        assert calls==[]
+        result=client.get("/auth/google/callback",params={"code":"synthetic-code","state":challenge["state"][0]})
+        assert result.status_code==303 and result.headers["location"]=="/ui/dashboard"
+        assert calls==[g.TOKEN,g.JWKS]
+        assert client.get("/ui/dashboard").status_code==200
+        assert "Sign out" in client.get("/ui/dashboard").text
+        assert "python" in client.get("/ui/profile").text
+        assert "Synthetic catalog" not in client.get("/ui/discover").text
+        csrf=client.cookies.get(FORM)
+        assert client.post("/ui/action",data={"csrf":csrf,"action":"save_verified","ref":"a"*64,"label":"No"}).status_code==403
+        assert client.get("/auth/google/callback",params={"code":"synthetic-code","state":challenge["state"][0]}).status_code==401
+        assert client.post("/auth/logout",data={"csrf":"x"*43}).status_code==403
+        assert client.post("/auth/logout",data={"csrf":csrf}).status_code==303
+        assert client.get("/ui/dashboard").status_code==401
+
+def test_configured_factory_disabled_by_default(monkeypatch):
+    from app.configured_web import create_configured_app
+    monkeypatch.delenv("CAREER_ENABLE_CONFIGURED_STAGING",raising=False)
+    with pytest.raises(RuntimeError,match="disabled"): create_configured_app()

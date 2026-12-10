@@ -42,7 +42,7 @@ def test_notification_opt_in_quiet_hours_and_dedup(tmp_path,monkeypatch):
     monkeypatch.setenv("CAREER_ENABLE_NOTIFICATIONS","yes")
     monkeypatch.setenv("CAREER_NOTIFICATION_CHANNELS","telegram")
     assert n.tick(db,now=now,senders=senders)=={"outcome":"unsubscribed"}
-    workspace.update_settings(db,{**workspace.DEFAULT_SETTINGS,"reminders_enabled":True,"summary_frequency":"daily"})
+    workspace.update_settings(db,**{**workspace.DEFAULT_SETTINGS,"reminders_enabled":True,"summary_frequency":"daily"})
     assert n.tick(db,now=now+timedelta(hours=15),senders=senders)=={"outcome":"quiet hours"}
     assert n.tick(db,now=now,senders=senders)=={"telegram":"sent"}
     assert "1 follow-up" in sent[0] and "Private" not in sent[0] and "Secret" not in sent[0]
@@ -55,7 +55,7 @@ def test_notification_uncertain_no_retry(tmp_path,monkeypatch):
     core.add_job(db,"Role","Example","Remote","https://example.test/notify","")
     ident=workspace.save_manual(db,1)
     workspace.update_application(db,ident,status="Interested",follow_up_date="2026-12-10")
-    workspace.update_settings(db,{**workspace.DEFAULT_SETTINGS,"reminders_enabled":True,"summary_frequency":"weekly"})
+    workspace.update_settings(db,**{**workspace.DEFAULT_SETTINGS,"reminders_enabled":True,"summary_frequency":"weekly"})
     monkeypatch.setenv("CAREER_ENABLE_NOTIFICATIONS","yes")
     monkeypatch.setenv("CAREER_NOTIFICATION_CHANNELS","telegram")
     now=datetime(2026,12,10,2,tzinfo=timezone.utc)

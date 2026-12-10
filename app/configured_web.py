@@ -1,0 +1,173 @@
+"""Credential-gated private staging candidate. Never mount synthetic login routes.
+
+Production use is NOT approved by this factory. A real TLS reverse proxy,
+restricted DB roles, account provisioning and operator acceptance remain gates.
+No public deployment, source activation, external AI or notifications here.
+"""
+import os,asyncio
+from contextlib import closing
+from urllib.parse import urlsplit,parse_qs
+from fastapi import FastAPI,Request,HTTPException
+from fastapi.responses import HTMLResponse,JSONResponse,RedirectResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.concurrency import run_in_threadpool
+from psycopg.conninfo import conninfo_to_dict
+import psycopg
+from .google_oidc import GoogleAuth,GoogleConfig
+from .auth_preview import Denied,CHALLENGE_SECONDS,ABSOLUTE_SECONDS
+from .integration_http import request_json
+from .postgres_visual import mount_visual
+
+LOGIN="__Host-tc-login"
+SESSION="__Host-tc-session"
+FORM="__Host-tc-form"
+BODY_LIMIT=6*1024*1024
+
+class RequestGuard:
+    def __init__(self,app,origin):
+        self.app=app; self.origin=origin; self.host=urlsplit(origin).netloc.encode()
+    async def __call__(self,scope,receive,send):
+        if scope["type"]!="http": return await self.app(scope,receive,send)
+        headers={}
+        async def reject(status,message):
+            await JSONResponse({"detail":message},status_code=status,headers={"Cache-Control":"no-store"})(scope,receive,send)
+        for key,value in scope["headers"]:
+            if key in (b"host",b"origin",b"content-length",b"cookie") and key in headers:
+                return await reject(400,"Duplicate header")
+            headers[key]=value
+        if scope["scheme"]!="https" or headers.get(b"host")!=self.host:
+            return await reject(403,"HTTPS origin required")
+        if scope["method"] not in ("GET","HEAD","OPTIONS"):
+            if headers.get(b"origin")!=self.origin.encode(): return await reject(403,"Origin denied")
+            length=headers.get(b"content-length")
+            if length is not None and (not length.isdigit() or len(length)>9 or int(length)>BODY_LIMIT):
+                return await reject(413,"Request too large")
+            buf=bytearray()
+            try:
+                async with asyncio.timeout(15):
+                    while True:
+                        part=await receive()
+                        if part["type"]=="http.disconnect": return
+                        buf.extend(part.get("body",b""))
+                        if len(buf)>BODY_LIMIT: return await reject(413,"Request too large")
+                        if not part.get("more_body",False): break
+            except TimeoutError: return await reject(408,"Request timed out")
+            if length is not None and len(buf)!=int(length): return await reject(400,"Request length mismatch")
+            original=receive; sent=False
+            async def replay():
+                nonlocal sent
+                if not sent:
+                    sent=True
+                    return {"type":"http.request","body":bytes(buf),"more_body":False}
+                return await original()
+            receive=replay
+        async def secure_send(msg):
+            if msg["type"]=="http.response.start":
+                overrides={b"cache-control":b"no-store",b"referrer-policy":b"same-origin",b"x-content-type-options":b"nosniff",
+                  b"x-frame-options":b"DENY",b"strict-transport-security":b"max-age=31536000"}
+                msg={**msg,"headers":[(k,v) for k,v in msg.get("headers",[]) if k.lower() not in overrides]+list(overrides.items())}
+            await send(msg)
+        return await self.app(scope,receive,secure_send)
+
+def _make_app(config,auth_dsn,app_dsn,*,request_json_fn=request_json):
+    app=FastAPI(title="TINDIOCAREER private staging candidate",docs_url=None,redoc_url=None,openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware,allowed_hosts=[urlsplit(config.origin).hostname])
+    app.add_middleware(RequestGuard,origin=config.origin)
+
+    def auth(conn): return GoogleAuth(conn,config,request_json_fn)
+
+    def current(request,service,mutating=False):
+        try:
+            session=service.session(request.cookies.get(SESSION))
+        except Denied: raise HTTPException(401,"Sign in required: /login")
+        if mutating:
+            try: service.require_csrf(session,request.headers.get("x-csrf-token"))
+            except Denied: raise HTTPException(403,"CSRF denied")
+        return session
+
+    @app.get("/")
+    def home(): return RedirectResponse("/login",303)
+
+    @app.get("/login")
+    def login(request:Request):
+        try:
+            with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
+                current(request,auth(conn))
+            return RedirectResponse("/ui/dashboard",303)
+        except HTTPException:
+            return HTMLResponse('<!doctype html><html lang="en"><meta charset="utf-8"><title>TINDIOCAREER sign in</title><h1>Private staging sign-in</h1><p>Only pre-provisioned accounts may sign in. No public registration.</p><form method="post" action="/auth/google/start"><button>Continue with Google</button></form></html>',
+                headers={"Content-Security-Policy":"default-src 'none'; form-action 'self' https://accounts.google.com; frame-ancestors 'none'; base-uri 'none'"})
+
+    @app.post("/auth/google/start")
+    def start():
+        try:
+            with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
+                cookie,url=auth(conn).begin()
+        except Denied: raise HTTPException(429,"Login temporarily unavailable")
+        r=RedirectResponse(url,303)
+        r.set_cookie(LOGIN,cookie,max_age=CHALLENGE_SECONDS,secure=True,httponly=True,samesite="lax",path="/")
+        return r
+
+    @app.get("/auth/google/callback")
+    def callback(request:Request,code:str="",state:str="",error:str=""):
+        if error or len(request.query_params.getlist("code"))!=1 or len(request.query_params.getlist("state"))!=1:
+            raise HTTPException(401,"Login denied")
+        try:
+            with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
+                raw,csrf=auth(conn).finish(request.cookies.get(LOGIN),state,code,request.cookies.get(SESSION))
+        except Denied: raise HTTPException(401,"Login denied")
+        r=RedirectResponse("/ui/dashboard",303)
+        r.set_cookie(SESSION,raw,max_age=ABSOLUTE_SECONDS,secure=True,httponly=True,samesite="lax",path="/")
+        r.set_cookie(FORM,csrf,max_age=ABSOLUTE_SECONDS,secure=True,httponly=True,samesite="strict",path="/")
+        r.delete_cookie(LOGIN,secure=True,httponly=True,samesite="lax",path="/")
+        return r
+
+    @app.post("/auth/logout")
+    async def logout(request:Request):
+        if request.headers.get("content-type","").split(";")[0]!="application/x-www-form-urlencoded":
+            raise HTTPException(415,"Form required")
+        body=await request.body()
+        if len(body)>512: raise HTTPException(413,"Form too large")
+        try:
+            values=parse_qs(body.decode(),strict_parsing=True,max_num_fields=1)
+            if set(values)!={"csrf"} or len(values["csrf"])!=1: raise ValueError()
+            csrf=values["csrf"][0]
+        except (ValueError,UnicodeError): raise HTTPException(403,"CSRF denied")
+        def revoke():
+            with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
+                service=auth(conn); session=current(request,service)
+                try: service.require_csrf(session,csrf)
+                except Denied: raise HTTPException(403,"CSRF denied")
+                service.logout(session)
+        await run_in_threadpool(revoke)
+        r=RedirectResponse("/login",303)
+        r.delete_cookie(SESSION,secure=True,httponly=True,samesite="lax",path="/")
+        r.delete_cookie(FORM,secure=True,httponly=True,samesite="strict",path="/")
+        return r
+    mount_visual(app,auth_dsn,app_dsn,auth,current,configured=True)
+    return app
+
+def _validate_dsn(dsn,role):
+    values=conninfo_to_dict(dsn)
+    if values.get("user")!=role or values.get("sslmode")!="verify-full" or not values.get("host") or not values.get("dbname") or values.get("hostaddr") or values.get("service"):
+        raise ValueError("Separate role credentials and sslmode=verify-full required")
+    with closing(psycopg.connect(dsn,autocommit=True,connect_timeout=5)) as conn:
+        row=conn.execute("""SELECT current_user,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,
+          EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname=current_user))
+          FROM pg_roles WHERE rolname=current_user""").fetchone()
+        if row!=(role,False,False,False,False,False):
+            raise ValueError("Restricted database role required; no privileged memberships")
+        if not conn.execute("SELECT ssl FROM pg_stat_ssl WHERE pid=pg_backend_pid()").fetchone()[0]:
+            raise ValueError("Encrypted database transport required")
+
+def create_configured_app():
+    # Factory is intentionally gated and is not referenced by a deploy workflow.
+    if os.getenv("CAREER_ENABLE_CONFIGURED_STAGING")!="yes":
+        raise RuntimeError("Configured private staging is disabled")
+    config=GoogleConfig(os.environ["CAREER_STAGING_ORIGIN"],os.environ["CAREER_GOOGLE_CLIENT_ID"],os.environ["CAREER_GOOGLE_CLIENT_SECRET"])
+    auth_dsn=os.environ["CAREER_AUTH_DSN"]; app_dsn=os.environ["CAREER_APP_DSN"]
+    _validate_dsn(auth_dsn,"career_auth"); _validate_dsn(app_dsn,"career_app")
+    left,right=conninfo_to_dict(auth_dsn),conninfo_to_dict(app_dsn)
+    if any(left.get(k)!=right.get(k) for k in ("host","port","dbname")):
+        raise ValueError("One authoritative PostgreSQL database required")
+    return _make_app(config,auth_dsn,app_dsn)

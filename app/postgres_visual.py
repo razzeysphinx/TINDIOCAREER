@@ -70,7 +70,7 @@ def profile_fields(p):
         fields+=field(k.replace("_"," ").title(),k,p["weights"][i])
     return fields
 
-def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match"):
+def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match",configured=False):
     if page=="dashboard":
         d=r.dashboard()
         stats="".join(f'<div class="stat"><span class="label">{E(k.title())}</span><span class="value">{d[k]}</span></div>' for k in ("saved","applied","interviews","offers","reminders"))
@@ -79,7 +79,7 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         rows=[x for x in r.list_manual_jobs() if not q or q.casefold() in (x["title"]+" "+x["company"]+" "+x["skills"]).casefold()]
         p=profile_of(r)
         results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"])+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"}</p>') for x in rows)
-        catalog=pgd.ranked(r,q,geo,employment,minimum or None,currency,sort)
+        catalog=[] if configured else pgd.ranked(r,q,geo,employment,minimum or None,currency,sort)
         filters=f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}<button>Filter catalog</button></form>'
         fixture_cards=[]
         for j in catalog:
@@ -88,12 +88,13 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
             fixture_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} — {E(m["tier"])}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Synthetic Himalayas-shaped fixture; no external Apply link.</p>'+form(token,"save_fixture",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save fixture")))
         fixture_section=panel("Synthetic catalog",filters+("".join(fixture_cards) or "<p>No fresh matching fixtures.</p>"))
         live_cards=[]
-        for j in pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort):
+        for j in ([] if configured else pgl.ranked(r,q=q,geo=geo,employment=employment,minimum=minimum or None,currency=currency,sort=sort)):
             m=j["match"]
             relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
             source=(f'<p>Source: <a href="{E(j["source_url"])}" target="_blank" rel="noopener noreferrer">Himalayas</a></p><a href="{E(j["apply_url"])}" target="_blank" rel="noopener noreferrer">Apply manually (original link)</a>' if j["mode"]=="local-personal" else '<p>Synthetic detail-confirmation rehearsal. No external Apply link.</p>')
             live_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} · {E(m["tier"])}</p><p>Checked: {E(j["checked"])} UTC</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p>'+source+form(token,"save_verified",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save verified opportunity")))
         fixture_section+=panel("Detail-verified source catalog","".join(live_cards) or "<p>No fresh detail-verified listings. Live source is disabled by default.</p>")
+        if configured: fixture_section=panel("Source access","<p>Live catalog is disabled in configured staging until source permissions and operational acceptance are verified.</p>")
         return '<h1>Discover jobs</h1><div class="notice">Live collection is opt-in and restricted to the isolated local preview. Catalog fixtures and manual imports are separate.</div>'+fixture_section+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
     if page=="saved":
         rows=r.items()
@@ -133,7 +134,7 @@ def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum=""
         return '<h1>Workspace settings</h1>'+panel("Preferences",form(token,"settings",fields,"Save preferences"))+panel("Save keyword search",form(token,"search",field("Search name","name")+field("Keyword","query"),"Save search"))+searches
     raise HTTPException(404,"Page not found")
 
-def mount_visual(app,auth_dsn,app_dsn,auth,current):
+def mount_visual(app,auth_dsn,app_dsn,auth,current,*,configured=False):
     @contextmanager
     def repo(request,submitted=None):
         with closing(psycopg.connect(auth_dsn,autocommit=True)) as conn:
@@ -150,7 +151,10 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
         except LookupError: raise HTTPException(404,"Record not found")
         except (ValueError,TypeError,psycopg.errors.CheckViolation,psycopg.errors.StringDataRightTruncation): raise HTTPException(400,"Invalid workspace input")
 
-    def render(body,page):
+    def render(body,page,csrf=None):
+        if configured:
+            logout=(f'<form method="post" action="/auth/logout"><input type="hidden" name="csrf" value="{E(csrf)}"><button class="secondary">Sign out</button></form>' if csrf else "")
+            return render_page('<div class="notice">Private configured staging — synthetic data only until release acceptance.</div>'+logout+body,page,navigation=NAV_UI,preview_label="CONFIGURED STAGING · PRIVATE")
         return render_page('<div class="notice">Synthetic PostgreSQL preview — not for production or real CVs.</div>'+body,page,navigation=NAV_UI,preview_label="POSTGRESQL TEST · PRIVATE")
 
     @app.get("/ui")
@@ -166,10 +170,11 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
     @app.get("/ui/{page}")
     def view(request:Request,page:str,id:UUID|None=None,q:str="",geo:str="any",employment:str="",minimum:str="",currency:str="PHP",sort:str="match"):
         if page not in PAGES or len(q)>100: raise HTTPException(404,"Page not found")
-        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort),page)
+        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort,configured),page,csrf)
 
     def perform(request,data):
         action=data.get("action","")
+        if configured and action in ("save_fixture","save_verified"): raise HTTPException(403,"Source integration disabled in configured staging")
         val=lambda k:data.get(k,"")
         def confirmed():
             if val("confirm")!="yes": raise HTTPException(400,"Confirmation required")
