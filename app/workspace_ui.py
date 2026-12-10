@@ -115,6 +115,15 @@ def compare_html(items,E):
     manage=[]
     for x in items:
         manage.append(f'<td><a class="pill-link" href="/applications/{x["application_id"]}">Open record</a></td>')
+    relevance=[]; conflicts=[]; unknowns=[]
+    for x in items:
+        m=x["match"]
+        relevance.append(E(f'{m["score"]}% estimated relevance') if m and m["score"] is not None else "Not enough evidence")
+        conflicts.append(E("; ".join(m["conflicts"]) if m and m["conflicts"] else "No known conflict recorded"))
+        unknowns.append(E("; ".join(m["unknown"]) if m and m["unknown"] else "No unknowns recorded"))
+    rows.append(f'<tr><th>Match relevance</th>{"".join(f"<td>{v}</td>" for v in relevance)}</tr>')
+    rows.append(f'<tr><th>Known conflicts</th>{"".join(f"<td>{v}</td>" for v in conflicts)}</tr>')
+    rows.append(f'<tr><th>Unknowns</th>{"".join(f"<td>{v}</td>" for v in unknowns)}</tr>')
     rows.append(f'<tr><th>Manage</th>{"".join(manage)}</tr>')
     headers="".join(f"<th>Option {i+1}</th>" for i in range(len(items)))
     return _head("COMPARE","Compare opportunities","Compare saved roles using the information currently available.")+f'<div class="table-wrap"><table><thead><tr><th>Criteria</th>{headers}</tr></thead><tbody>{"".join(rows)}</tbody></table></div><p class="muted">A comparison is not a qualification decision. Unknown information remains unknown; verify details on the original listing.</p>'
