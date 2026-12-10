@@ -1036,6 +1036,8 @@ Consolidate the implementation into five major workstreams.
 - Notifications.
 - Settings.
 
+W04 implementation update — 2026-12-10: the local application shell, dashboard, discovery filters, saved searches, saved jobs, comparison, list/Kanban tracker, application history, template-based writing helper, in-app follow-up reminders, preferences and CSV export have an initial implementation. This is not full W04 acceptance: true AI document assistance, outbound/digest notifications, full preference enforcement, multiple résumé versions, attachments, duplicate detection, real-browser visual/accessibility testing and production user isolation remain open. See docs/W04/IMPLEMENTATION.md. Do not treat W04 as production-ready or use real CVs before W05.
+
 ### Workstream 5 — Production Readiness
 
 - Security audit.

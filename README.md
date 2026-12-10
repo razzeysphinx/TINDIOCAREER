@@ -22,3 +22,6 @@ See [W02 live integration](docs/W02/LIVE.md) for provider terms, enable/sync com
 
 ## W03 local résumé intelligence
 Visit `/profile/advanced` to review synthetic résumé extraction and confirm your profile, `/match` for a manually supplied job description, and `/discover/live` for locally ranked authorized job listings. No external AI. See [W03 implementation](docs/W03/IMPLEMENTATION.md). Run `python -m scripts.w03_evaluate` for the synthetic benchmark.
+
+## W04 complete user application — local increment
+See docs/W04/IMPLEMENTATION.md. The local preview now includes a responsive workspace shell, job filters and saved searches, saved opportunities, comparison, list/Kanban application tracking, application history, a local template writing assistant, in-app follow-up reminders, preferences and CSV export. This is not yet a complete production or AI-enabled release. Use synthetic CVs only and keep the server loopback-only.

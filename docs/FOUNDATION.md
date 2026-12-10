@@ -47,3 +47,7 @@ Local opt-in Himalayas integration implemented. CI: 32 tests passed; one anonymo
 
 ## W03 local intelligence increment
 See [W03 implementation and gates](W03/IMPLEMENTATION.md). Local concept matching, reviewable profile, live ranking and manually confirmed description analysis implemented; independent evaluation, learned embeddings, complex resume parsing and production privacy remain pending.
+
+
+## W04 complete user application increment
+See W04/IMPLEMENTATION.md for implementation details and remaining acceptance gates. Core local UI and workspace functions implemented; no real browser audit, multi-user auth, production DB migration, outbound notifications or external AI. W04 is an implementation increment, not a production-complete sign-off. Keep local and loopback-only; synthetic CVs only until W05.
