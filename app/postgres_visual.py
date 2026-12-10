@@ -11,7 +11,7 @@ from .auth_preview import Denied
 from .postgres_preview import tenant_transaction
 from .shell import render_page,NAV
 from .workspace import WORKSPACE_STATUSES,DEFAULT_SETTINGS
-from . import intelligence as ai,assistant
+from . import intelligence as ai,assistant,postgres_discovery as pgd
 from .postgres_workspace import validate_profile,clean_text
 
 E=lambda v:html.escape(str(v if v is not None else ""),quote=True)
@@ -57,7 +57,7 @@ def match_view(p,title,skills,reviewed=False):
     score="Insufficient evidence" if result["score"] is None else str(result["score"])+"% estimated relevance"
     return f'<p><strong>{E(score)}</strong> · {E(result["tier"])}</p><p>Matched: {E(", ".join(result["matched"]) or "None")}</p><p>Known conflicts: {E("; ".join(result["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(result["unknown"]) or "None recorded")}</p>'
 
-def page_content(r,page,token,ident=None,q=""):
+def page_content(r,page,token,ident=None,q="",geo="any",employment="",minimum="",currency="PHP",sort="match"):
     if page=="dashboard":
         d=r.dashboard()
         stats="".join(f'<div class="stat"><span class="label">{E(k.title())}</span><span class="value">{d[k]}</span></div>' for k in ("saved","applied","interviews","offers","reminders"))
@@ -66,7 +66,15 @@ def page_content(r,page,token,ident=None,q=""):
         rows=[x for x in r.list_manual_jobs() if not q or q.casefold() in (x["title"]+" "+x["company"]+" "+x["skills"]).casefold()]
         p=profile_of(r)
         results="".join(panel(x["title"],f'<p>{E(x["company"])} · {E(x["location"])}</p>'+match_view(p,x["title"],x["skills"])+f'<a href="{E(x["url"])}" target="_blank" rel="noopener noreferrer">Original listing (manual import)</a><p>{"Removed from tracker" if x["removed"] else "Saved in workspace"}</p>') for x in rows)
-        return '<h1>Discover jobs</h1><div class="notice">Manual imports only. Live provider collection is disabled in this PostgreSQL test workspace.</div>'+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
+        catalog=pgd.ranked(r,q,geo,employment,minimum or None,currency,sort)
+        filters=f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}{select("Geography","geo",("any","compatible","conflict","unknown"),geo)}{select("Employment","employment",("","Full Time","Part Time","Contractor","Temporary","Intern","Volunteer","Other"),employment)}{field("Minimum monthly salary","minimum",minimum)}{field("Currency","currency",currency)}{select("Sort","sort",("match","newest"),sort)}<button>Filter catalog</button></form>'
+        fixture_cards=[]
+        for j in catalog:
+            m=j["match"]
+            relevance="Insufficient evidence" if m["score"] is None else str(m["score"])+"% estimated relevance"
+            fixture_cards.append(panel(j["title"],f'<p>{E(j["company"])} · {E(j["geo"])} · {E(j["employment"])}</p><p>{E(relevance)} — {E(m["tier"])}</p><p>Known conflicts: {E("; ".join(m["conflicts"]) or "None recorded")}</p><p>Unknowns: {E("; ".join(m["unknown"]) or "None recorded")}</p><p>Synthetic Himalayas-shaped fixture; no external Apply link.</p>'+form(token,"save_fixture",f'<input type="hidden" name="ref" value="{E(j["ref"])}">'+field("Your own tracking label","label"),"Save fixture")))
+        fixture_section=panel("Synthetic catalog",filters+("".join(fixture_cards) or "<p>No fresh matching fixtures.</p>"))
+        return '<h1>Discover jobs</h1><div class="notice">Live provider collection is disabled. Catalog fixtures and manual imports are separate.</div>'+fixture_section+panel("Add a job",form(token,"job",field("Job title","title")+field("Company","company")+field("Location","location")+field("Original HTTPS URL","url",typ="url")+field("Listed skills","skills"),"Save job"))+panel("Search your imports",f'<form method="get" action="/ui/discover">{field("Keyword","q",q)}<button>Search</button></form>')+ (results or '<p>No matching imports.</p>')+panel("Check a job's requirements",form(token,"match",field("Job title","title")+area("Explicitly required skills","skills")+check("I reviewed the requirements","reviewed"),"Estimate relevance"))
     if page=="saved":
         rows=r.items()
         options="".join(check(x["title"],"compare_"+str(x["id"])) for x in rows)
@@ -137,9 +145,9 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
             return PlainTextResponse(d["content"],headers={"Content-Disposition":f'attachment; filename="draft-{ident}.txt"'})
 
     @app.get("/ui/{page}")
-    def view(request:Request,page:str,id:UUID|None=None,q:str=""):
+    def view(request:Request,page:str,id:UUID|None=None,q:str="",geo:str="any",employment:str="",minimum:str="",currency:str="PHP",sort:str="match"):
         if page not in PAGES or len(q)>100: raise HTTPException(404,"Page not found")
-        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q),page)
+        with repo(request) as (r,csrf): return render(page_content(r,page,csrf,id,q,geo,employment,minimum,currency,sort),page)
 
     def perform(request,data):
         action=data.get("action","")
@@ -152,6 +160,8 @@ def mount_visual(app,auth_dsn,app_dsn,auth,current):
             if action=="job":
                 for k,limit in (("title",200),("company",200),("url",4096),("location",300),("skills",3000)): clean_text(val(k),limit)
                 r.add_manual_job(val("title"),val("company"),val("url"),val("location"),val("skills")); target="discover"
+            elif action=="save_fixture":
+                pgd.save_fixture(r,val("ref"),val("label")); target="saved"
             elif action=="profile":
                 fields={k:val(k) for k in FIELDS}
                 fields["weights"]=[float(val(k)) for k in ("skill_weight","concept_weight","title_weight")]

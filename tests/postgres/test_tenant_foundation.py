@@ -22,10 +22,12 @@ def setup():
         assert admin.execute("SELECT to_regnamespace('career')").fetchone()[0] is None
         admin.execute("CREATE ROLE career_app LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("CREATE ROLE career_auth LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
+        admin.execute("CREATE ROLE career_discovery LOGIN PASSWORD 'synthetic_ci_only' NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT")
         admin.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         with admin.transaction():
             admin.execute(Path("db/postgres/001_tenant_foundation.sql").read_text(),prepare=False)
             admin.execute(Path("db/postgres/002_auth_sessions.sql").read_text(),prepare=False)
+            admin.execute(Path("db/postgres/003_discovery_fixture.sql").read_text(),prepare=False)
         a,b=uuid4(),uuid4()
         admin.execute("INSERT INTO career.accounts(id) VALUES(%s),(%s)",(a,b))
         admin.execute("INSERT INTO career.auth_identities(issuer,subject,user_id) VALUES('https://synthetic.invalid','alice',%s),('https://synthetic.invalid','bob',%s)",(a,b))
@@ -479,8 +481,11 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
         job.locator('[name=company]').fill("Example")
         job.locator('[name=url]').fill("https://example.test/chromium-pg")
         job.locator('[name=skills]').fill("sql")
-        job.get_by_role("button").click()
-        assert page.get_by_role("heading",name="Chromium PG synthetic").is_visible()
+        from playwright.sync_api import expect
+        with page.expect_response(lambda response: response.url==ORIGIN+"/ui/action" and response.request.method=="POST") as submitted:
+            job.get_by_role("button").click()
+        assert submitted.value.status==303
+        expect(page.get_by_role("heading",name="Chromium PG synthetic",exact=True)).to_be_visible(timeout=10000)
         out=Path("postgres-browser-artifacts"); out.mkdir(exist_ok=True)
         for width in (390,768,1024,1440):
             page.set_viewport_size({"width":width,"height":900})
@@ -494,3 +499,87 @@ def test_postgres_visual_chromium(auth_clients,tmp_path):
                     page.screenshot(path=str(out/f"{width}-{name}.png"),full_page=True)
         browser.close()
     print("PostgreSQL visual Chromium: 8 pages at 4 widths, manual import form via ASGI bridge.")
+
+
+@pytest.fixture
+def catalog(setup):
+    from app import postgres_discovery as pg
+    with psycopg.connect("postgresql://career_discovery:synthetic_ci_only@127.0.0.1:5432/career_test",autocommit=True) as db:
+        with psycopg.connect(DSN,autocommit=True) as admin:
+            admin.execute("DELETE FROM career.fixture_listings")
+            admin.execute("UPDATE career.fixture_source SET enabled=false,suspended=false,requests=0,next_allowed='-infinity',policy_expires='-infinity',budget_day=(now() AT TIME ZONE 'UTC')::date")
+        yield db
+        pg.configure(db,False)
+
+def test_fixture_policy_and_role_boundaries(catalog,conn,setup):
+    from app import postgres_discovery as pg
+    assert pg.sync_fixture(catalog)=="denied"
+    with pytest.raises(errors.InsufficientPrivilege): catalog.execute("SELECT * FROM career.profiles")
+    with pytest.raises(errors.InsufficientPrivilege): conn.execute("SELECT * FROM career.fixture_listings")
+    with pytest.raises(errors.InsufficientPrivilege): conn.execute("UPDATE career.fixture_source SET enabled=true")
+    pg.configure(catalog,True)
+    assert pg.sync_fixture(catalog)=="fixture partial"
+    assert pg.sync_fixture(catalog)=="not due"
+    with tenant_transaction(conn,setup[0]) as r:
+        r.confirm_profile(skills="python")
+        results=pg.ranked(r,geo="compatible",employment="Full Time")
+        assert len(results)==1 and "python" in results[0]["match"]["matched"]
+        assert "apply_url" not in results[0] and "guid" not in results[0]
+        assert pg.ranked(r,minimum="1")==[]
+        assert pg.ranked(r,geo="conflict")==[]
+    pg.configure(catalog,False)
+    assert conn.execute("SELECT count(*) FROM career.fixture_visible").fetchone()[0]==0
+
+def test_fixture_dedup_expiry_and_private_tracker(catalog,conn,setup):
+    from app import postgres_discovery as pg,discovery as d
+    from datetime import datetime,timezone
+    pg.configure(catalog,True)
+    def duplicate(path,params,*,now):
+        code,retry,payload=d.demo_transport(path,params,now=now)
+        return code,retry,{"jobs":payload["jobs"]*2}
+    assert pg.sync_fixture(catalog,transport=duplicate)=="fixture partial"
+    assert catalog.execute("SELECT count(*) FROM career.fixture_listings").fetchone()[0]==1
+    with tenant_transaction(conn,setup[0]) as r:
+        ref=pg.ranked(r)[0]["ref"]
+        app=pg.save_fixture(r,ref,"My private fixture label")
+        assert pg.save_fixture(r,ref,"Duplicate label")==app
+    with tenant_transaction(conn,setup[1]) as r:
+        assert r.get_application(app) is None
+    catalog.execute("UPDATE career.fixture_listings SET expires=now()-interval '1 second'")
+    with tenant_transaction(conn,setup[0]) as r:
+        assert pg.ranked(r)==[]
+        assert r.detail(app)["label"]=="My private fixture label" and r.detail(app)["apply_url"] is None
+        with pytest.raises(LookupError): pg.save_fixture(r,ref,"Expired")
+    pg.configure(catalog,False)
+    assert catalog.execute("SELECT count(*) FROM career.fixture_listings").fetchone()[0]==0
+
+def test_fixture_rate_limit_and_suspension(catalog):
+    from app import postgres_discovery as pg
+    from datetime import datetime,timezone,timedelta
+    now=datetime.now(timezone.utc)
+    pg.configure(catalog,True,now=now)
+    assert pg.sync_fixture(catalog,now=now,transport=lambda *a,**k:(429,"7200",None))=="deferred"
+    assert pg.sync_fixture(catalog,now=now+timedelta(seconds=7199))=="not due"
+    assert pg.sync_fixture(catalog,now=now+timedelta(seconds=7201),transport=lambda *a,**k:(403,None,None))=="suspended"
+    pg.configure(catalog,True,now=now)
+    assert pg.sync_fixture(catalog,now=now+timedelta(seconds=8000))=="denied"
+    assert catalog.execute("SELECT requests FROM career.fixture_source").fetchone()[0]==2
+
+def test_fixture_visual_filter_and_save(catalog,auth_clients):
+    from app import postgres_discovery as pg
+    a,b,key=auth_clients
+    ca=login(a,key).json()["csrf"]; login(b,key,"bob")
+    pg.configure(catalog,True)
+    assert pg.sync_fixture(catalog)=="fixture partial"
+    body=a.get("/ui/discover?geo=compatible").text
+    assert "DEMO — Python Automation Engineer" in body and "Synthetic catalog" in body
+    assert "utm_source=api" not in body
+    assert "DEMO — Python Automation Engineer" not in a.get("/ui/discover?geo=conflict").text
+    ref=catalog.execute("SELECT ref FROM career.fixture_listings").fetchone()[0]
+    result=a.post("/ui/action",data={"csrf":ca,"action":"save_fixture","ref":ref,"label":"My own discovery label"},follow_redirects=False)
+    assert result.status_code==303
+    assert "My own discovery label" in a.get("/ui/saved").text
+    assert "My own discovery label" not in b.get("/ui/saved").text
+    pg.configure(catalog,False)
+    assert "DEMO — Python Automation Engineer" not in a.get("/ui/discover").text
+    assert "My own discovery label" in a.get("/ui/saved").text
